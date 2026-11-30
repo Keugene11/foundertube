@@ -152,30 +152,34 @@
   const ERA_RX = /\b(19[3-9]\d|20[0-2]\d)\b/;
   const era = v => { if (v.y) return v.y; const m = v.t.match(ERA_RX); return m ? +m[1] : +(v.u || "").slice(0, 4) || +yr(v); };
   const TM_TOPICS = new Set(["Keynotes & Launches", "Computing History & Retro", "Tech Companies & Business", "Tech Humor & Classics", "Startups & Founders"]);
-  const FOUNDER_RX = /\b(elon|musk|steve jobs|zuckerberg|bezos|bill gates|larry page|sergey brin|jensen huang|sam altman|wozniak|woz|larry ellison|jack dorsey|kalanick|chesky|reed hastings|peter thiel|andreessen|ballmer)\b/i;
   const CANDID_RX = /day in the life|behind the scenes|office tour|\btour\b|rare|footage|\bearly\b|\byoung\b|unseen|first interview|at home|documentary|vlog|candid|inside/i;
+  // fun feeds: popular + HN-loved, short beats long
+  const fun = (v, r) => 0.6 * lg(v.s) + 0.25 * lg(v.w) - (v.d > 3600 ? 1 : 0) + r * 1.5;
+  const TALKY_RX = /\b(interview|podcast|conversation|fireside|panel|keynote|lecture|talk|q ?& ?a|ama|episode|#\d+|conference|summit)\b/i;
+  const DRAMA_RX = /\b(scandal|fraud|downfall|collapse|rise and fall|fall of|lawsuit|sued|fired|feud|drama|bankrupt\w*|implod\w*|theranos|ftx|enron|wework|shkreli|disaster|failed|failure|death of|killed)\b/i;
+  const UNFILT_RX = /day in the life|behind the scenes|\btour\b|rare|footage|\byoung\b|unseen|at home|vlog|candid|inside|reacts?|laugh|funny|weird|awkward|meltdown|\brant\b|prank|first time|\bdemo\b|dance|\bplays?\b/i;
+  const WTF_RX = /\b(impossible|bizarre|weird|strange|insane|crazy|unbelievable|world'?s (first|largest|smallest|biggest|fastest|only)|never seen|mystery|secret|strangest|absurd|ridiculous|what happens (if|when))\b/i;
+  const HACK_RX = /\b(hack(ed|er|ing)?|heist|scams?|stole|exploit\w*|cheat\w*|jailbreak|pwn\w*|phish\w*|ransom\w*)\b/i;
+  const BOOM_RX = /\b(explo\w*|rockets?|launch|crash\w*|blow\w* up|boom|nuclear|fire|destroy\w*|smash\w*|fail\w*|collapse\w*|implo\w*|lightning|meltdown)\b/i;
   const FEEDS = [
     { k: "timemachine", n: "Tech Time Machine", b: "Keynotes, company history, old interviews and classic clips from 2012 and earlier. Deep cuts first, the famous ones you've seen sink.",
       f: v => TM_TOPICS.has(v.k) && era(v) <= 2012, sc: (v, r) => lg(v.s) - 0.25 * lg(v.w ?? 200000) + r * 1.2 },
-    { k: "founders", n: "Founders Up Close", b: "Musk, Jobs, Zuckerberg, Bezos, Gates and co: day-in-the-life, behind the scenes, office tours and rare early footage.",
-      f: v => FOUNDER_RX.test(v.t) && (v.g || CANDID_RX.test(v.t) || era(v) <= 2012), sc: (v, r) => lg(v.s) + (CANDID_RX.test(v.t) ? 0.8 : 0) + r * 1.5 },
-    { k: "random", n: "Random Rabbit Holes", b: "Anything HN loved, shuffled. Reshuffles every hour.", f: () => true, sc: (v, r) => lg(v.s) * 0.3 + r * 4 },
-    { k: "technical", n: "Deep Technical", b: "Programming, systems, security, hardware and AI. 20 minutes and up.",
-      f: v => inT("Programming", "Systems & Infrastructure", "Security & Hacking", "Hardware & Electronics", "AI & Machine Learning")(v) && v.d >= 1200, sc: (v, r) => lg(v.s) + r },
-    { k: "interviews", n: "Interviews & Conversations", b: "People worth listening to, talking at length.", f: v => v.k !== "Tech Humor & Classics" && INTERVIEW_RX.test(v.t + " " + v.c), sc: (v, r) => lg(v.s) + r },
-    { k: "docs", n: "Documentaries", b: "Stories, histories and how-it-was-built films.",
-      f: v => v.k !== "Tech Humor & Classics" && DOC_RX.test(v.t) || (v.d >= 2400 && !TALK_RX.test(v.t) && !INTERVIEW_RX.test(v.t + " " + v.c) &&
-        inT("History", "Computing History & Retro", "Engineering & How Things Work", "Nature & Earth", "Space", "Biology & Medicine", "Tech Companies & Business", "Cities & Transport", "Energy & Climate")(v)),
-      sc: (v, r) => lg(v.s) + r },
-    { k: "hidden", n: "Hidden Gems", b: "Under 30K views on YouTube, but 3+ people on HN vouched for them.", f: v => v.w && v.w < 30000 && v.p >= 3, sc: (v, r) => v.p + lg(v.s) + r * 2 },
-    { k: "classics", n: "All-Time HN Classics", b: "2015 and earlier. The videos HN kept coming back to.", f: v => +yr(v) <= 2015, sc: v => v.s },
-    { k: "quick", n: "Under 10 Minutes", b: "Short, sharp, worth it.", f: v => v.d && v.d < 600, sc: (v, r) => lg(v.s) + r },
-    { k: "science", n: "Mind-Blowing Science", b: "Physics, space, math, biology, chemistry, nature and the mind.",
-      f: inT("Physics", "Space", "Math", "Biology & Medicine", "Chemistry & Materials", "Nature & Earth", "Psychology & Mind"), sc: (v, r) => lg(v.s) + r },
-    { k: "makers", n: "Builders & Makers", b: "People making things, and how things actually work.",
-      f: inT("Making & DIY", "Engineering & How Things Work", "Hardware & Electronics", "Design"), sc: (v, r) => lg(v.s) + r },
-    { k: "startups", n: "Startups & Tech Business", b: "Founders, companies, keynotes and the money side of tech.",
-      f: inT("Startups & Founders", "Tech Companies & Business", "Keynotes & Launches", "Economics & Finance"), sc: (v, r) => lg(v.s) + r },
+    { k: "lol", n: "LOL", b: "Tech humor and classics: Retro Encabulator, MongoDB is web scale, Ballmer and friends.", f: v => v.k === "Tech Humor & Classics", sc: fun },
+    { k: "drama", n: "Tech Drama & Downfalls", b: "Frauds, feuds, implosions and rise-and-fall stories.", f: v => DRAMA_RX.test(v.t) && !TALKY_RX.test(v.t), sc: fun },
+    { k: "unfiltered", n: "Founders Unfiltered", b: "Founders off-script: day in the life, office tours, behind the scenes, weird moments. No sit-down interviews.",
+      f: v => v.g && UNFILT_RX.test(v.t) && !TALKY_RX.test(v.t), sc: fun },
+    { k: "wtf", n: "Wait, That's Possible?", b: "Bizarre, impossible-sounding, world's-first stuff.", f: v => WTF_RX.test(v.t) && (v.d || 0) < 2400, sc: fun },
+    { k: "hacks", n: "Hacks, Heists & Scams", b: "Exploits, cons, cheats and the people who pulled them off.",
+      f: v => (v.k === "Security & Hacking" || HACK_RX.test(v.t)) && (v.d || 0) < 3000, sc: fun },
+    { k: "builds", n: "Satisfying Builds", b: "Making, machining, restoring and figuring out how things work. Under 30 minutes.",
+      f: v => inT("Making & DIY", "Engineering & How Things Work", "Hardware & Electronics")(v) && (v.d || 0) < 1800 && !TALKY_RX.test(v.t), sc: fun },
+    { k: "boom", n: "Things That Go Boom", b: "Rockets, explosions, crashes and spectacular failures.", f: v => BOOM_RX.test(v.t) && (v.d || 0) < 1800 && !TALKY_RX.test(v.t), sc: fun },
+    { k: "games", n: "Game Breakers", b: "Speedruns, glitches, hacks and how games pulled off the impossible.",
+      f: v => v.k === "Games & Game Dev" && (v.d || 0) < 2700 && !TALKY_RX.test(v.t), sc: fun },
+    { k: "retro", n: "Retro Joyride", b: "Short, fun old tech: commercials, gadgets, launches and oddities. Under 20 minutes.",
+      f: v => inT("Computing History & Retro", "Keynotes & Launches", "Tech Humor & Classics")(v) && (v.d || 0) < 1200 && !TALKY_RX.test(v.t), sc: fun },
+    { k: "mind", n: "Mind-Benders", b: "Short science and math that rewires your brain. Under 25 minutes.",
+      f: v => inT("Math", "Physics", "Space", "Biology & Medicine", "Chemistry & Materials", "Nature & Earth", "Psychology & Mind")(v) && (v.d || 0) < 1500 && !TALKY_RX.test(v.t), sc: fun },
   ];
   // ranked list for a feed: recipe score + hourly jitter, skip watched/hidden, then spread out channels
   function feedList(fd) {
@@ -343,7 +347,7 @@
       link("#/import", "yt", ytSeen.size ? "YouTube history" : "Hide YouTube-watched", ytSeen.size ? DB.videos.filter(v => ytSeen.has(v.id)).length : "") +
       `<hr><h4>Topics</h4>` + DB.topics.map(([t, n]) => link(`#/t/${encodeURIComponent(t)}`, "dot", t, n)).join("") +
       "<hr>" + link("#/about", "info", "About") +
-      `<div class="foot">Every video was recommended by people on Hacker News. Inspired by <a href="https://karpathy.bearblog.dev/hacker-tube/" target="_blank" rel="noopener">HackerTube</a>.</div>`;
+      `<div class="foot">Mostly videos real people recommended on Hacker News, plus vintage archives and founder footage. Inspired by <a href="https://karpathy.bearblog.dev/hacker-tube/" target="_blank" rel="noopener">HackerTube</a>.</div>`;
   }
 
   // ---------- router ----------
