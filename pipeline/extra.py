@@ -25,10 +25,7 @@ CHANNELS = {
     "appleexplained": (None, 240),
     "CuriousMarc": (None, 300),
 }
-PEOPLE = ["Elon Musk", "Steve Jobs", "Mark Zuckerberg", "Jeff Bezos", "Bill Gates", "Larry Page Sergey Brin", "Jensen Huang",
-          "Sam Altman", "Steve Wozniak", "Larry Ellison", "Jack Dorsey", "Travis Kalanick", "Brian Chesky", "Reed Hastings",
-          "Peter Thiel", "Marc Andreessen"]
-ANGLES = ["day in the life", "rare early footage", "behind the scenes", "office tour", "early interview young", "documentary"]
+from people import PEOPLE, ANGLES
 
 
 class Quota(Exception):
@@ -60,6 +57,17 @@ def isearch(q):
     with urllib.request.urlopen(req, timeout=30) as r:
         txt = r.read().decode("utf-8", "ignore")
     return list(dict.fromkeys(re.findall(r'"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"', txt)))
+
+
+def related(v):
+    """YouTube's own 'up next' list for a video (keyless): ~19 related videos."""
+    body = {"videoId": v, "context": {"client": {"clientName": "WEB", "clientVersion": "2.20241126.01.00", "hl": "en"}}}
+    req = urllib.request.Request("https://www.youtube.com/youtubei/v1/next?prettyPrint=false", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        txt = r.read().decode("utf-8", "ignore")
+    ids = re.findall(r'"contentId":"([A-Za-z0-9_-]{11})"', txt) + re.findall(r'"compactVideoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"', txt)
+    return [i for i in dict.fromkeys(ids) if i != v]
 
 
 def iso_dur(x):
@@ -94,10 +102,46 @@ def main():
                 key = f"q:{who} {ang}"
                 if key in raw["done"]:
                     continue
-                ids = isearch(f"{who} {ang}")
+                try:
+                    ids = isearch(f"{who} {ang}")
+                except Exception as e:
+                    print("search stopped:", e); raise Quota()
+                time.sleep(0.4)
                 raw["src"].update({v: "people" for v in ids if v not in raw["src"]})
                 raw["done"].append(key); save()
                 print(f"{key}: {len(ids)}", flush=True)
+        # your likes: always included, plus YouTube's related videos 2 hops out (first 6 of each hop-1 list)
+        up = os.path.join(DATA, "user_likes.json")
+        for like in (json.load(open(up)) if os.path.exists(up) else []):
+            raw["src"][like] = "liked"
+            for hop, vids in ((1, [like]),):
+                if "u1:" + like in raw["done"]:
+                    continue
+                try:
+                    r1 = related(like)
+                    raw["src"].update({v: "related" for v in r1 if v not in raw["src"]})
+                    for v2 in r1[:6]:
+                        raw["src"].update({v: "related" for v in related(v2) if v not in raw["src"]})
+                        time.sleep(0.3)
+                except Exception as e:
+                    print("related stopped:", e); raise Quota()
+                raw["done"].append("u1:" + like); save()
+                print("liked seed", like, "->", len(raw["src"]), flush=True)
+        sp = os.path.join(DATA, "seeds.json")
+        for seed in (json.load(open(sp)) if os.path.exists(sp) else []):
+            key = "r:" + seed
+            if key in raw["done"]:
+                continue
+            try:
+                ids = related(seed)
+            except Exception as e:
+                print("related stopped:", e); raise Quota()
+            raw["src"].update({v: "related" for v in ids if v not in raw["src"]})
+            raw["done"].append(key)
+            if len(raw["done"]) % 25 == 0:
+                save(); print("related", len(raw["done"]), flush=True)
+            time.sleep(0.4)
+        save()
         # 2) details for every id not fetched yet
         todo = [v for v in raw["src"] if v not in raw["items"]]
         for i in range(0, len(todo), 50):

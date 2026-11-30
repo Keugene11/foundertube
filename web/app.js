@@ -17,7 +17,24 @@
   const unpack = s => new Set((s || "").match(/.{11}/g) || []);
   let ytSeen = unpack(store.get("ft-yt", ""));
   let showYt = store.get("ft-yt-show", false);
-  let marked = new Set(store.get("ft-marked", []));   // "Seen it" button on cards
+  let marked = new Set(store.get("ft-marked", []));
+  let liked = new Set(store.get("ft-liked", []));     // the main training signal for For You
+  // embeddings: int8 rows aligned with DB.videos (pipeline/embed.py); loaded in the background after the index
+  let EMB = null, EDIM = 64, rowOf = new Map();
+  let embReady = null;
+  function loadEmb() {
+    return embReady ||= fetch("data/emb.json").then(r => r.json()).then(m => {
+      if (m.built !== DB.built || m.n !== DB.videos.length) throw new Error("stale embeddings");
+      EDIM = m.dims;
+      return fetch("data/emb.bin").then(r => r.arrayBuffer()).then(b => { EMB = new Int8Array(b); DB.videos.forEach((v, i) => rowOf.set(v.id, i)); });
+    }).catch(() => { EMB = null; });
+  }
+  const dot = (a, b) => { let s = 0; const A = a * EDIM, B = b * EDIM; for (let k = 0; k < EDIM; k++) s += EMB[A + k] * EMB[B + k]; return s / 16129; };
+  function toggleLike(id) {
+    liked.has(id) ? liked.delete(id) : liked.add(id);
+    store.set("ft-liked", [...liked]);
+    return liked.has(id);
+  }   // "Seen it" button on cards
   const ok = v => !hidden.has(v.id) && !marked.has(v.id) && (showYt || !ytSeen.has(v.id));
   const seen = () => new Set(history.map(h => h.id));
 
@@ -90,7 +107,7 @@
     const watched = seen().has(v.id);
     return `<div class="vc" tabindex="-1" data-id="${v.id}" data-i="${i}">
       <div class="thumb"><img loading="lazy" src="${thumb(v.id)}" onerror="this.onerror=null;this.src='https://i.ytimg.com/vi/${v.id}/hqdefault.jpg'" alt="">
-        ${v.d ? `<span class="dur">${fmtDur(v.d)}</span>` : ""}${watched || ytSeen.has(v.id) ? '<span class="seen"></span>' : ""}<button class="seenbtn" title="Seen it, hide this">Seen it</button></div>
+        ${v.d ? `<span class="dur">${fmtDur(v.d)}</span>` : ""}${watched || ytSeen.has(v.id) ? '<span class="seen"></span>' : ""}<button class="seenbtn" title="Seen it, hide this">Seen it</button><button class="likebtn${liked.has(v.id) ? " on" : ""}" title="Like: trains For You">♥</button></div>
       <div class="meta">${avatar(v.c)}<div>
         <h3 class="t" title="${esc(v.t)}">${esc(v.t)}</h3>
         <div class="ch">${esc(v.c)}</div>
@@ -153,33 +170,43 @@
   const era = v => { if (v.y) return v.y; const m = v.t.match(ERA_RX); return m ? +m[1] : +(v.u || "").slice(0, 4) || +yr(v); };
   const TM_TOPICS = new Set(["Keynotes & Launches", "Computing History & Retro", "Tech Companies & Business", "Tech Humor & Classics", "Startups & Founders"]);
   const CANDID_RX = /day in the life|behind the scenes|office tour|\btour\b|rare|footage|\bearly\b|\byoung\b|unseen|first interview|at home|documentary|vlog|candid|inside/i;
-  // fun feeds: popular + HN-loved, short beats long
-  const fun = (v, r) => 0.6 * lg(v.s) + 0.25 * lg(v.w) - (v.d > 3600 ? 1 : 0) + r * 1.5;
-  const TALKY_RX = /\b(interview|podcast|conversation|fireside|panel|keynote|lecture|talk|q ?& ?a|ama|episode|#\d+|conference|summit)\b/i;
-  const DRAMA_RX = /\b(scandal|fraud|downfall|collapse|rise and fall|fall of|lawsuit|sued|fired|feud|drama|bankrupt\w*|implod\w*|theranos|ftx|enron|wework|shkreli|disaster|failed|failure|death of|killed)\b/i;
-  const UNFILT_RX = /day in the life|behind the scenes|\btour\b|rare|footage|\byoung\b|unseen|at home|vlog|candid|inside|reacts?|laugh|funny|weird|awkward|meltdown|\brant\b|prank|first time|\bdemo\b|dance|\bplays?\b/i;
-  const WTF_RX = /\b(impossible|bizarre|weird|strange|insane|crazy|unbelievable|world'?s (first|largest|smallest|biggest|fastest|only)|never seen|mystery|secret|strangest|absurd|ridiculous|what happens (if|when))\b/i;
-  const HACK_RX = /\b(hack(ed|er|ing)?|heist|scams?|stole|exploit\w*|cheat\w*|jailbreak|pwn\w*|phish\w*|ransom\w*)\b/i;
-  const BOOM_RX = /\b(explo\w*|rockets?|launch|crash\w*|blow\w* up|boom|nuclear|fire|destroy\w*|smash\w*|fail\w*|collapse\w*|implo\w*|lightning|meltdown)\b/i;
+  // founder feeds: same founder universe, ten different angles. Fun score: popular + HN-loved, short beats long,
+  // a nudge toward the old stuff.
+  const fun = (v, r) => 0.6 * lg(v.s) + 0.25 * lg(v.w) - (v.d > 3600 ? 1 : 0) + (era(v) <= 2012 ? 0.3 : 0) + r * 1.5;
+  const isF = v => v.g || v.k === "Startups & Founders" || v.k === "Keynotes & Launches";
+  const TALKY_RX = /\b(podcast|episode|#\d+|panel|fireside)\b/i;
+  const YOUNG_RX = /\b(young|early|first|college|dorm|teen|\d\d-year-old|before (he|she|they) (was|were) famous|rare)\b/i;
+  const FUNNY_RX = /\b(funny|hilarious|laugh\w*|impersonat\w*|parody|snl|roast|awkward|weird|cringe|prank|joke|meme|epic|insane|crazy|dance|danc\w*|sweat\w*|chair|rap|mock\w*|fail\w*)\b/i;
+  const YC_RX = /startup school|y ?combinator|\byc\b|how to start a startup|demo day|paul graham|\bpg\b/i;
+  const KEY_RX = /\b(keynote|unveil\w*|introduc\w*|launch\w*|macworld|wwdc|f8|i\/o|reveal\w*|first demo|announce\w*)\b/i;
+  const DRAMA_RX = /\b(feud|fired|ousted|lawsuit|sued|trial|testif\w*|hearing|congress|senate|deposition|fight|beef|vs\.?|versus|scandal|fraud|drama|resign\w*|kicked out|betray\w*|rivalry|war|arrest\w*|downfall|collapse)\b/i;
+  const BTS_RX = /day in the life|behind the scenes|\btour\b|inside|office|headquarters|\bhq\b|at home|routine|vlog|footage|unseen|walkthrough|factory/i;
+  const DOC_F_RX = /documentary|the story of|rise of|rise and fall|origin|how .{0,30}(started|built|began)|history of|untold|biography|the man (who|behind)/i;
+  const TV_RX = /\b(tv|news|show|60 minutes|charlie rose|oprah|letterman|cbs|nbc|abc|cnbc|bbc|pbs|interview|appearance|commercial|ad|computer chronicles)\b/i;
+  const PITCH_RX = /\b(pitch\w*|demo day|first demo|demos?|disrupt|shark tank|launch hn|prototype|beta|first look|unboxing)\b/i;
+  const AI_RX = /\b(altman|amodei|dario|jensen|huang|sutskever|brockman|hassabis|suleyman|karpathy|mensch|srinivas|murati|alexandr wang|scott wu|truell|openai|anthropic|nvidia|deepmind|perplexity|cursor|cognition|xai|grok|chatgpt|claude)\b/i;
   const FEEDS = [
-    { k: "timemachine", n: "Tech Time Machine", b: "Keynotes, company history, old interviews and classic clips from 2012 and earlier. Deep cuts first, the famous ones you've seen sink.",
+    { k: "young", n: "Young Founders", b: "Founders before they were legends: early TV, college talks, first interviews, 2008 and earlier.",
+      f: v => isF(v) && (era(v) <= 2008 || YOUNG_RX.test(v.t)), sc: fun },
+    { k: "funny", n: "Founders Being Funny", b: "Ballmer's Developers, Jobs roasting a heckler, impressions, parodies and awkward moments.",
+      f: v => isF(v) && (v.k === "Tech Humor & Classics" || FUNNY_RX.test(v.t)), sc: fun },
+    { k: "yc", n: "Startup School & YC Classics", b: "Zuckerberg, PG, Thiel, DHH and co at Startup School and YC, best first.",
+      f: v => YC_RX.test(v.t + " " + v.c) && (v.d || 0) < 4000, sc: (v, r) => lg(v.s) + 0.15 * lg(v.w) + (era(v) <= 2013 ? 0.4 : 0) + r },
+    { k: "keynotes", n: "Legendary Keynotes & Launches", b: "The iPhone reveal, Macworld, F8, Google I/O and every launch moment worth rewatching.",
+      f: v => isF(v) && (v.k === "Keynotes & Launches" || KEY_RX.test(v.t)), sc: fun },
+    { k: "drama", n: "Founder Drama & Feuds", b: "Ousters, lawsuits, hearings, rivalries and meltdowns.", f: v => isF(v) && DRAMA_RX.test(v.t), sc: fun },
+    { k: "bts", n: "Behind the Scenes & Office Tours", b: "Day in the life, factory and office tours, rare footage from inside the companies.",
+      f: v => isF(v) && BTS_RX.test(v.t) && !TALKY_RX.test(v.t), sc: fun },
+    { k: "origins", n: "Origin Stories", b: "How the companies actually started: documentaries, rise-and-fall stories, biographies.",
+      f: v => isF(v) && DOC_F_RX.test(v.t), sc: fun },
+    { k: "vintage", n: "Vintage TV Founders", b: "Founders on TV and in the news, 2010 and earlier: Bezos in 1997, Jobs in 1981, Gates explaining the internet.",
+      f: v => isF(v) && era(v) <= 2010 && TV_RX.test(v.t + " " + v.c), sc: fun },
+    { k: "pitches", n: "Pitches, Demos & First Launches", b: "The first demos, pitch decks, Demo Days and early product launches.",
+      f: v => PITCH_RX.test(v.t) && (isF(v) || v.k === "Tech Companies & Business") && (v.d || 0) < 2400, sc: fun },
+    { k: "ai", n: "AI Era Founders", b: "Altman, Dario, Jensen, Karpathy and the new wave, 2020 and later. Under an hour, no podcasts.",
+      f: v => AI_RX.test(v.t) && era(v) >= 2020 && (v.d || 0) < 3600 && !TALKY_RX.test(v.t), sc: (v, r) => 0.6 * lg(v.s) + 0.25 * lg(v.w) + r * 1.5 },
+    { k: "timemachine", n: "Tech Time Machine", b: "Everything pre-2012 tech history, not just founders. Deep cuts first.",
       f: v => TM_TOPICS.has(v.k) && era(v) <= 2012, sc: (v, r) => lg(v.s) - 0.25 * lg(v.w ?? 200000) + r * 1.2 },
-    { k: "lol", n: "LOL", b: "Tech humor and classics: Retro Encabulator, MongoDB is web scale, Ballmer and friends.", f: v => v.k === "Tech Humor & Classics", sc: fun },
-    { k: "drama", n: "Tech Drama & Downfalls", b: "Frauds, feuds, implosions and rise-and-fall stories.", f: v => DRAMA_RX.test(v.t) && !TALKY_RX.test(v.t), sc: fun },
-    { k: "unfiltered", n: "Founders Unfiltered", b: "Founders off-script: day in the life, office tours, behind the scenes, weird moments. No sit-down interviews.",
-      f: v => v.g && UNFILT_RX.test(v.t) && !TALKY_RX.test(v.t), sc: fun },
-    { k: "wtf", n: "Wait, That's Possible?", b: "Bizarre, impossible-sounding, world's-first stuff.", f: v => WTF_RX.test(v.t) && (v.d || 0) < 2400, sc: fun },
-    { k: "hacks", n: "Hacks, Heists & Scams", b: "Exploits, cons, cheats and the people who pulled them off.",
-      f: v => (v.k === "Security & Hacking" || HACK_RX.test(v.t)) && (v.d || 0) < 3000, sc: fun },
-    { k: "builds", n: "Satisfying Builds", b: "Making, machining, restoring and figuring out how things work. Under 30 minutes.",
-      f: v => inT("Making & DIY", "Engineering & How Things Work", "Hardware & Electronics")(v) && (v.d || 0) < 1800 && !TALKY_RX.test(v.t), sc: fun },
-    { k: "boom", n: "Things That Go Boom", b: "Rockets, explosions, crashes and spectacular failures.", f: v => BOOM_RX.test(v.t) && (v.d || 0) < 1800 && !TALKY_RX.test(v.t), sc: fun },
-    { k: "games", n: "Game Breakers", b: "Speedruns, glitches, hacks and how games pulled off the impossible.",
-      f: v => v.k === "Games & Game Dev" && (v.d || 0) < 2700 && !TALKY_RX.test(v.t), sc: fun },
-    { k: "retro", n: "Retro Joyride", b: "Short, fun old tech: commercials, gadgets, launches and oddities. Under 20 minutes.",
-      f: v => inT("Computing History & Retro", "Keynotes & Launches", "Tech Humor & Classics")(v) && (v.d || 0) < 1200 && !TALKY_RX.test(v.t), sc: fun },
-    { k: "mind", n: "Mind-Benders", b: "Short science and math that rewires your brain. Under 25 minutes.",
-      f: v => inT("Math", "Physics", "Space", "Biology & Medicine", "Chemistry & Materials", "Nature & Earth", "Psychology & Mind")(v) && (v.d || 0) < 1500 && !TALKY_RX.test(v.t), sc: fun },
   ];
   // ranked list for a feed: recipe score + hourly jitter, skip watched/hidden, then spread out channels
   function feedList(fd) {
@@ -197,12 +224,48 @@
     renderGrid({ title: fd.n, sub: `${esc(fd.b)} · ${list.length.toLocaleString()} videos`, list, chips: false,
       pre: `<div class="chips">${FEEDS.map((f, i) => `<a class="chip ${f.k === k ? "on" : ""}" href="#/feed/${f.k}">${i + 1}. ${esc(f.n)}</a>`).join("")}</div>` });
   }
-  function viewForYou() {
-    const n = history.length;
-    renderGrid({
-      title: "For You", sub: n ? `Tuned on the ${n} video${n === 1 ? "" : "s"} you've opened. Stays in this browser.` : "Open a few videos and this tunes itself to you. No account, nothing leaves your browser.",
-      list: forYou(),
+  // AI For You: every video vs. what you liked (strong), opened (weak) and hid (negative), in embedding space,
+  // plus a learned era preference, a little quality and a little exploration. Channel-diversified.
+  function forYouAI() {
+    const pos = [], neg = [];
+    [...liked].slice(-80).forEach(id => rowOf.has(id) && pos.push([rowOf.get(id), 1]));
+    history.slice(-40).forEach(h => !liked.has(h.id) && rowOf.has(h.id) && pos.push([rowOf.get(h.id), 0.3]));
+    [...hidden].slice(-60).forEach(id => rowOf.has(id) && neg.push(rowOf.get(id)));
+    if (!pos.length) return null;
+    const likedEras = [...liked].map(id => byId.get(id)).filter(Boolean).map(era).filter(Boolean);
+    const eraMean = likedEras.length >= 2 ? likedEras.reduce((a, b) => a + b, 0) / likedEras.length : null;
+    const s = seen(), seed = Math.floor(Date.now() / 3.6e6);
+    const out = [];
+    DB.videos.forEach((v, i) => {
+      if (liked.has(v.id) || s.has(v.id) || !ok(v)) return;
+      const sims = pos.map(([r, w]) => dot(i, r) * w).sort((a, b) => b - a);
+      const top = (sims[0] + (sims[1] ?? sims[0]) * 0.6 + (sims[2] ?? sims[0]) * 0.3) / 1.9;
+      let negMax = 0; for (const r of neg) negMax = Math.max(negMax, dot(i, r));
+      const eraB = eraMean ? -Math.min(Math.abs(era(v) - eraMean), 25) / 25 * 0.25 : 0;
+      out.push([top * 3 - negMax * 1.2 + eraB + 0.12 * lg(v.s) + 0.04 * lg(v.w) + ((crc32(v.id + seed) % 1000) / 1000) * 0.12, v]);
     });
+    out.sort((a, b) => b[0] - a[0]);
+    const per = {}, head = [], tail = [];
+    for (const [, v] of out) ((per[v.c] = (per[v.c] || 0) + 1) <= 2 || head.length >= 60 ? head : tail).push(v);
+    return head.concat(tail);
+  }
+  async function viewForYou() {
+    gridState = null;
+    main.innerHTML = '<div class="loading">Reading your taste…</div>';
+    await loadEmb();
+    if (!location.hash.startsWith("#/foryou")) return;
+    const ai = EMB ? forYouAI() : null;
+    const nl = liked.size, no = history.length;
+    renderGrid({
+      title: "For You",
+      sub: ai ? `AI-picked from ${nl} like${nl === 1 ? "" : "s"}${no ? ` and ${no} video${no === 1 ? "" : "s"} you opened` : ""}. Hit ♥ on bangers and Not for me on misses to sharpen it. Stays in this browser.`
+        : "Hit ♥ on a few videos you love (hover any thumbnail) and this becomes an AI feed tuned to you. Nothing leaves your browser.",
+      list: ai || forYou(),
+    });
+  }
+  function viewLiked() {
+    const list = [...liked].reverse().map(id => byId.get(id)).filter(Boolean);
+    renderGrid({ title: "Liked", sub: list.length ? `${list.length} liked. These train <a href="#/foryou">For You</a>.` : "", list, chips: false, emptyMsg: "Hover a thumbnail and hit ♥ to like it." });
   }
   function viewHistory() {
     const list = [...history].reverse().map(h => byId.get(h.id)).filter(Boolean);
@@ -280,6 +343,7 @@
   }
 
   async function viewWatch(id) {
+    if (!EMB && DB) await Promise.race([loadEmb(), new Promise(r => setTimeout(r, 1500))]);
     const v = byId.get(id);
     if (!v) { main.innerHTML = `<div class="empty">That video isn't in the index. <a href="https://www.youtube.com/watch?v=${esc(id)}">Open on YouTube</a></div>`; return; }
     gridState = null;
@@ -293,6 +357,7 @@
         <h1>${esc(v.t)}</h1>
         <div class="owner">${avatar(v.c)}<div><a class="name" href="#/c/${encodeURIComponent(v.c)}">${esc(v.c)}</a></div>
           <div class="acts">
+            <button class="btn ${liked.has(id) ? "on" : ""}" id="likeBtn">♥ ${liked.has(id) ? "Liked" : "Like"}</button>
             <button class="btn ${saved.has(id) ? "on" : ""}" id="saveBtn">${ic("save")}${saved.has(id) ? "Saved" : "Save"}</button>
             <a class="btn" href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener">${ic("yt")}YouTube</a>
             <button class="btn" id="hideBtn" title="Hide from Home and For You">${ic("x")}Not for me</button>
@@ -306,6 +371,7 @@
     </div>`;
     window.scrollTo(0, 0);
     upNext = rel[0]?.id;
+    $("#likeBtn").onclick = () => { const on = toggleLike(id); const b = $("#likeBtn"); b.classList.toggle("on", on); b.textContent = "♥ " + (on ? "Liked" : "Like"); renderSide("#" + location.hash.slice(1)); };
     $("#saveBtn").onclick = () => { saved.has(id) ? saved.delete(id) : saved.add(id); store.set("ft-saved", [...saved]); const b = $("#saveBtn"); b.classList.toggle("on"); b.innerHTML = ic("save") + (saved.has(id) ? "Saved" : "Save"); };
     $("#hideBtn").onclick = () => { hidden.add(id); store.set("ft-hidden", [...hidden]); $("#hideBtn").textContent = "Hidden"; };
     $("#desc").onclick = e => { if (e.target.closest("a")) return; $("#desc").classList.toggle("clip"); };
@@ -327,6 +393,11 @@
   }
   function related(v) {
     const s = seen();
+    const vi = EMB ? rowOf.get(v.id) : undefined;
+    if (vi !== undefined) return DB.videos.filter(x => x.id !== v.id && ok(x)).map(x => {
+      const i = rowOf.get(x.id);
+      return [dot(vi, i) * 4 + 0.1 * lg(x.s) - (s.has(x.id) ? 1.5 : 0) + (crc32(x.id + v.id) % 100) / 600, x];
+    }).sort((a, b) => b[0] - a[0]).slice(0, 20).map(x => x[1]);
     return DB.videos.filter(x => x.id !== v.id && ok(x)).map(x => {
       let sc = Math.log1p(x.s);
       if (x.c === v.c) sc += 2.5;
@@ -340,10 +411,10 @@
   // ---------- sidebar ----------
   function renderSide(path) {
     const link = (href, icon, label, n = "") => `<a href="${href}" class="${path === href ? "on" : ""}">${ic(icon)}<span>${esc(label)}</span>${n !== "" ? `<span class="n">${n}</span>` : ""}</a>`;
-    side.innerHTML = link("#/", "home", "Home") + link("#/foryou", "you", "For You") +
+    side.innerHTML = link("#/", "home", "Home") + link("#/foryou", "you", "For You", liked.size ? `♥${liked.size}` : "") +
       link("#/?sort=recent", "fire", "Recently shared") + link("#/?sort=long", "clock", "Deep dives") +
-      `<hr><h4>Feeds</h4>` + FEEDS.map((f, i) => link(`#/feed/${f.k}`, "shuffle", `${i + 1}. ${f.n}`)).join("") +
-      "<hr>" + link("#/history", "hist", "History") + link("#/saved", "save", "Watch later", saved.size || "") +
+      `<hr><h4>Founder feeds</h4>` + FEEDS.map((f, i) => link(`#/feed/${f.k}`, "shuffle", `${i + 1}. ${f.n}`)).join("") +
+      "<hr>" + link("#/history", "hist", "History") + link("#/saved", "save", "Watch later", saved.size || "") + link("#/liked", "you", "Liked", liked.size || "") +
       link("#/import", "yt", ytSeen.size ? "YouTube history" : "Hide YouTube-watched", ytSeen.size ? DB.videos.filter(v => ytSeen.has(v.id)).length : "") +
       `<hr><h4>Topics</h4>` + DB.topics.map(([t, n]) => link(`#/t/${encodeURIComponent(t)}`, "dot", t, n)).join("") +
       "<hr>" + link("#/about", "info", "About") +
@@ -367,6 +438,7 @@
     else if (seg[0] === "feed" && seg[1]) viewFeed(seg[1]);
     else if (seg[0] === "history") viewHistory();
     else if (seg[0] === "saved") viewSaved();
+    else if (seg[0] === "liked") viewLiked();
     else if (seg[0] === "about") viewAbout();
     else if (seg[0] === "import") viewImport(params);
     else if (seg[0] === "search") viewSearch(params.get("q") || "");
@@ -377,6 +449,8 @@
   }
 
   main.addEventListener("click", e => {
+    const lb = e.target.closest(".likebtn");
+    if (lb) { lb.classList.toggle("on", toggleLike(lb.closest(".vc").dataset.id)); renderSide("#" + location.hash.slice(1)); return; }
     const sb = e.target.closest(".seenbtn");
     if (sb) {
       const vc = sb.closest(".vc"); marked.add(vc.dataset.id); store.set("ft-marked", [...marked]);
@@ -426,5 +500,6 @@
     d.videos.forEach(v => byId.set(v.id, v));
     window.addEventListener("hashchange", route);
     route();
+    setTimeout(loadEmb, 300);
   }).catch(() => { main.innerHTML = '<div class="empty">Could not load the video index.</div>'; });
 })();

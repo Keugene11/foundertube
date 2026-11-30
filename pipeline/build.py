@@ -46,6 +46,8 @@ def main():
         xl, have, nx = json.load(open(lx)), {x["id"] for x in idx}, 0
         for c in json.load(open(xp)):
             v, lab = c["id"], xl.get(c["id"])
+            if not lab and c["src"] == "liked" and meta.get(v):  # your explicit likes are always in
+                lab = {"k": "Startups & Founders", "y": int(((det.get(v) or {}).get("date") or "2010")[:4])}
             if not lab or v in have or not meta.get(v):
                 continue
             d = det.get(v) or {}
@@ -96,6 +98,11 @@ def main():
     for x in kept:
         del x["_w"], x["_d"]
     idx = sorted(kept, key=lambda x: -x["s"])
+    # Founders Up Close: g=1 came from a founder search, g=2 = any other video naming one of them
+    from people import FOUNDER_RX
+    for x in idx:
+        if not x.get("g") and FOUNDER_RX.search(x["t"]):
+            x["g"] = 2
     print("merged", dropped, "re-uploads")
     topics = Counter(x["k"] for x in idx)
     json.dump({"built": int(time.time()), "shards": SHARDS, "topics": topics.most_common(), "videos": idx},
