@@ -94,7 +94,7 @@
       <div class="meta">${avatar(v.c)}<div>
         <h3 class="t" title="${esc(v.t)}">${esc(v.t)}</h3>
         <div class="ch">${esc(v.c)}</div>
-        <div class="st"><span class="hn">▲ ${v.p}</span> on HN${v.w ? " · " + fmtN(v.w) + " views" : ""} · ${yr(v)}</div>
+        <div class="st">${v.x ? `${fmtN(v.w)} views · ${v.y || yr(v)}` : `<span class="hn">▲ ${v.p}</span> on HN${v.w ? " · " + fmtN(v.w) + " views" : ""} · ${yr(v)}`}</div>
       </div></div></div>`;
   }
 
@@ -134,8 +134,8 @@
 
   function viewHome(params) {
     const key = params.get("sort") || "top";
-    const list = sorted(DB.videos.filter(ok), key);
-    renderGrid({ title: "Home", sub: `${DB.videos.length.toLocaleString()} videos Hacker News recommended`, list, sort: { key, base: "#/" } });
+    const list = sorted(DB.videos.filter(v => !v.x && ok(v)), key);
+    renderGrid({ title: "Home", sub: `${list.length.toLocaleString()} videos Hacker News recommended`, list, sort: { key, base: "#/" } });
   }
   function viewTopic(t, params) {
     const key = params.get("sort") || "top";
@@ -150,11 +150,15 @@
   const lg = x => Math.log1p(x || 0);
   // the year a video is ABOUT: a year in the title ("Macworld 2007", "(1984)") beats the upload year
   const ERA_RX = /\b(19[3-9]\d|20[0-2]\d)\b/;
-  const era = v => { const m = v.t.match(ERA_RX); return m ? +m[1] : +(v.u || "").slice(0, 4) || +yr(v); };
+  const era = v => { if (v.y) return v.y; const m = v.t.match(ERA_RX); return m ? +m[1] : +(v.u || "").slice(0, 4) || +yr(v); };
   const TM_TOPICS = new Set(["Keynotes & Launches", "Computing History & Retro", "Tech Companies & Business", "Tech Humor & Classics", "Startups & Founders"]);
+  const FOUNDER_RX = /\b(elon|musk|steve jobs|zuckerberg|bezos|bill gates|larry page|sergey brin|jensen huang|sam altman|wozniak|woz|larry ellison|jack dorsey|kalanick|chesky|reed hastings|peter thiel|andreessen|ballmer)\b/i;
+  const CANDID_RX = /day in the life|behind the scenes|office tour|\btour\b|rare|footage|\bearly\b|\byoung\b|unseen|first interview|at home|documentary|vlog|candid|inside/i;
   const FEEDS = [
     { k: "timemachine", n: "Tech Time Machine", b: "Keynotes, company history, old interviews and classic clips from 2012 and earlier. Deep cuts first, the famous ones you've seen sink.",
       f: v => TM_TOPICS.has(v.k) && era(v) <= 2012, sc: (v, r) => lg(v.s) - 0.25 * lg(v.w ?? 200000) + r * 1.2 },
+    { k: "founders", n: "Founders Up Close", b: "Musk, Jobs, Zuckerberg, Bezos, Gates and co: day-in-the-life, behind the scenes, office tours and rare early footage.",
+      f: v => FOUNDER_RX.test(v.t) && (v.g || CANDID_RX.test(v.t) || era(v) <= 2012), sc: (v, r) => lg(v.s) + (CANDID_RX.test(v.t) ? 0.8 : 0) + r * 1.5 },
     { k: "random", n: "Random Rabbit Holes", b: "Anything HN loved, shuffled. Reshuffles every hour.", f: () => true, sc: (v, r) => lg(v.s) * 0.3 + r * 4 },
     { k: "technical", n: "Deep Technical", b: "Programming, systems, security, hardware and AI. 20 minutes and up.",
       f: v => inT("Programming", "Systems & Infrastructure", "Security & Hacking", "Hardware & Electronics", "AI & Machine Learning")(v) && v.d >= 1200, sc: (v, r) => lg(v.s) + r },
@@ -221,8 +225,16 @@
     }).filter(Boolean).sort((a, b) => b[0] - a[0]).map(x => x[1]);
     renderGrid({ title: `Results for “${q}”`, sub: `${list.length} videos`, list, chips: false, emptyMsg: "No matches. Try a company or founder name." });
   }
-  function viewImport() {
+  function viewImport(params) {
     gridState = null;
+    // handoff from a youtube.com tab: #/import?yt=<11-char ids packed> (hash only, never sent to a server)
+    const inc = params && params.get("yt");
+    if (inc) {
+      const ids = new Set([...ytSeen, ...unpack(inc.replace(/[^A-Za-z0-9_-]/g, ""))]);
+      ytSeen = ids; store.set("ft-yt", [...ids].join(""));
+      window.history.replaceState(null, "", "#/import");
+      renderSide("#/import");
+    }
     const inIdx = DB.videos.filter(v => ytSeen.has(v.id)).length;
     main.innerHTML = `<div class="about">
       <h2>Hide what you've already watched on YouTube</h2>
@@ -258,6 +270,7 @@
       <p>How it was built: every HN story and comment since 2006 (from the open <code>open-index/hacker-news</code> archive) was scanned for YouTube links. Videos that at least two different people pointed to, or that hit the front page, were kept. Then Claude read each one, kept anything genuinely worth watching (dropping music videos, memes, ads and outrage segments) and tagged it with one of ${DB.topics.length} topics.</p>
       <p>Ranking is by how many distinct HN users recommended a video, plus the upvotes on stories that linked it. Thumbnails are the frame from the middle of the video, not the uploaded clickbait thumbnail. "For You" learns from what you open, entirely in your browser. No account, no tracking.</p>
       <p>Each video page shows the HN comments that recommended it, with links back to the threads.</p>
+      <p>Two feeds also pull from outside HN: <b>Tech Time Machine</b> mixes in vintage archives (Computer History Museum, AT&amp;T Archives, AppleKeynotes, Charlie Rose's tech interviews, CuriousMarc, Apple Explained), and <b>Founders Up Close</b> searches YouTube for candid footage of famous founders. Claude screens those too, dropping AI-narrated compilations and clickbait, and estimates the year each one was filmed.</p>
       <p>Data: <a href="data/videos.json">videos.json</a> (the whole index, take it and build your own).</p>
     </div>`;
   }
@@ -280,12 +293,12 @@
             <a class="btn" href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener">${ic("yt")}YouTube</a>
             <button class="btn" id="hideBtn" title="Hide from Home and For You">${ic("x")}Not for me</button>
           </div></div>
-        <div class="desc clip" id="desc"><b>${v.w ? fmtN(v.w) + " views · " : ""}${v.u || yr(v)} · <span class="hn">▲ ${v.p} HN recommender${v.p === 1 ? "" : "s"}</span> · <a href="#/t/${encodeURIComponent(v.k)}">${esc(v.k)}</a></b><span id="descTxt"></span></div>
-        <div class="why" id="why"><h3>Why Hacker News recommends it</h3><div class="sub">Loading…</div></div>
+        <div class="desc clip" id="desc"><b>${v.w ? fmtN(v.w) + " views · " : ""}${v.u || yr(v)}${v.x ? (v.y ? ` · footage from ~${v.y}` : "") : ` · <span class="hn">▲ ${v.p} HN recommender${v.p === 1 ? "" : "s"}</span>`} · <a href="#/t/${encodeURIComponent(v.k)}">${esc(v.k)}</a></b><span id="descTxt"></span></div>
+        <div class="why" id="why">${v.x ? `<h3>${v.g ? "Founder footage" : "From the archive"}</h3><div class="sub">Not from Hacker News: ${v.g ? "found by searching YouTube for candid footage of famous founders, screened by Claude" : `pulled from the ${esc(v.c)} archive, screened by Claude`}.</div>` : `<h3>Why Hacker News recommends it</h3><div class="sub">Loading…</div>`}</div>
       </div>
       <aside class="upnext"><h4>Up next</h4>${rel.map(r => `<div class="rv" data-id="${r.id}">
         <div class="thumb"><img loading="lazy" src="${thumb(r.id)}" onerror="this.onerror=null;this.src='https://i.ytimg.com/vi/${r.id}/hqdefault.jpg'" alt="">${r.d ? `<span class="dur">${fmtDur(r.d)}</span>` : ""}</div>
-        <div><h3 class="t">${esc(r.t)}</h3><div class="ch">${esc(r.c)}</div><div class="st"><span class="hn">▲ ${r.p}</span> · ${yr(r)}</div></div></div>`).join("")}</aside>
+        <div><h3 class="t">${esc(r.t)}</h3><div class="ch">${esc(r.c)}</div><div class="st">${r.x ? `${fmtN(r.w)} views · ${r.y || yr(r)}` : `<span class="hn">▲ ${r.p}</span> · ${yr(r)}`}</div></div></div>`).join("")}</aside>
     </div>`;
     window.scrollTo(0, 0);
     upNext = rel[0]?.id;
@@ -296,6 +309,7 @@
     if (location.hash !== `#/watch/${id}`) return;
     $("#descTxt").textContent = hn.desc ? "\n" + hn.desc : "";
     if (!hn.desc) $("#desc").classList.remove("clip");
+    if (v.x) return;
     const stories = hn.stories.map(s => `<a class="story" href="https://news.ycombinator.com/item?id=${s.id}" target="_blank" rel="noopener">
       <div class="pts">▲ ${s.s}</div><div><div class="tt">${esc(s.t)}</div><div class="sm">${s.n} comments · by ${esc(s.by)} · ${ago(s.at)}</div></div></a>`).join("");
     const comments = hn.comments.map(c => `<div class="cm">${avatar(c.by)}<div style="min-width:0">
@@ -350,7 +364,7 @@
     else if (seg[0] === "history") viewHistory();
     else if (seg[0] === "saved") viewSaved();
     else if (seg[0] === "about") viewAbout();
-    else if (seg[0] === "import") viewImport();
+    else if (seg[0] === "import") viewImport(params);
     else if (seg[0] === "search") viewSearch(params.get("q") || "");
     else viewHome(params);
     const t = seg[0] === "watch" ? byId.get(seg[1])?.t : seg[0] === "feed" ? FEEDS.find(f => f.k === seg[1])?.n : seg[1] || ({ feeds: "Feeds", foryou: "For You", history: "History", saved: "Watch later", about: "About", search: params.get("q") }[seg[0]]);

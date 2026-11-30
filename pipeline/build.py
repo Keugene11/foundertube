@@ -1,12 +1,12 @@
 """Step 6: write the site's data. web/data/videos.json is the light index (every card);
 web/data/hn/<shard>.json holds the HN stories/comments per video, loaded when a video opens."""
-import json, os, re, zlib, time
+import json, math, os, re, zlib, time
 from collections import Counter, defaultdict
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(ROOT, "data")
 WEB = os.path.join(ROOT, "..", "web", "data")
-SHARDS = 64
+SHARDS = 512
 
 
 def shard(v):
@@ -40,7 +40,27 @@ def main():
             "stories": [{"id": s["id"], "t": s["title"], "s": s["score"], "n": s["n"], "by": s["by"], "at": s["t"]} for s in c["stories"][:4]],
             "comments": [{"id": x["id"], "by": x["by"], "at": x["t"], "x": x["text"][:600]} for x in c["comments"][:6]],
         }
-    idx.sort(key=lambda x: -x["s"])
+    # extra (non-HN) sources: archives + founder footage, labeled by classify_broad.py EXTRA=1
+    xp, lx = os.path.join(DATA, "extra_cand.json"), os.path.join(DATA, "labels_extra.json")
+    if os.path.exists(xp) and os.path.exists(lx):
+        xl, have, nx = json.load(open(lx)), {x["id"] for x in idx}, 0
+        for c in json.load(open(xp)):
+            v, lab = c["id"], xl.get(c["id"])
+            if not lab or v in have or not meta.get(v):
+                continue
+            d = det.get(v) or {}
+            e = {"id": v, "t": meta[v]["title"], "c": meta[v]["channel"], "k": lab["k"], "d": d.get("dur"), "w": d.get("views"),
+                 "u": d.get("date"), "s": round(min(9, max(1.5, math.log1p(d.get("views") or 0) - 6)), 1),  # no HN signal: views
+                 "p": 0, "f": c["first"], "x": 1, "y": lab["y"]}
+            if c["src"] == "people":
+                e["g"] = 1
+            if d.get("embed") is False:
+                e["e"] = 0
+            idx.append(e)
+            hn[shard(v)][v] = {"desc": d.get("desc", ""), "stories": [], "comments": []}
+            nx += 1
+        print("extra videos", nx)
+    idx.sort(key=lambda x: (x.get("x", 0), -x["s"]))  # HN copies win re-upload merges
     # merge re-uploads: near-identical titles -> keep the stronger one, pool its recommenders
     STOP = {"the", "a", "of", "and", "in", "on", "at", "to", "hd", "full", "video", "speech", "talk", "with", "by", "-", "|"}
     def words(t):
@@ -75,7 +95,7 @@ def main():
             kept.append(x)
     for x in kept:
         del x["_w"], x["_d"]
-    idx = kept
+    idx = sorted(kept, key=lambda x: -x["s"])
     print("merged", dropped, "re-uploads")
     topics = Counter(x["k"] for x in idx)
     json.dump({"built": int(time.time()), "shards": SHARDS, "topics": topics.most_common(), "videos": idx},
