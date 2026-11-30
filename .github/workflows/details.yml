@@ -1,0 +1,17 @@
+name: details
+on: workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Fetch watch-page details
+        run: |
+          mkdir -p pipeline/data
+          python -c "import json;d=json.load(open('web/data/videos.json'));json.dump({v['id']:v['k'] for v in d['videos']},open('pipeline/data/labels.json','w'))"
+          DETAILS_WORKERS=4 python pipeline/details.py
+      - uses: actions/upload-artifact@v4
+        with: { name: details, path: pipeline/data/details.json }
