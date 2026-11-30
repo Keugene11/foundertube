@@ -66,7 +66,8 @@ def data_api(ids, key):
 
 
 def main():
-    labels = json.load(open(os.path.join(DATA, "labels.json")))
+    lp = os.path.join(DATA, "labels_broad.json")
+    labels = json.load(open(lp if os.path.exists(lp) else os.path.join(DATA, "labels.json")))
     cache = json.load(open(CACHE)) if os.path.exists(CACHE) else {}
     todo = [v for v, t in labels.items() if t and v not in cache]
     print(len(todo), "to fetch", flush=True)

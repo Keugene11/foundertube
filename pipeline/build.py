@@ -16,7 +16,9 @@ def shard(v):
 def main():
     cand = {c["id"]: c for c in json.load(open(os.path.join(DATA, "videos_cand.json")))}
     meta = json.load(open(os.path.join(DATA, "oembed.json")))
-    labels = json.load(open(os.path.join(DATA, "labels.json")))
+    # broad labels (every subject) win over the original startup-only labels when present
+    lp = os.path.join(DATA, "labels_broad.json")
+    labels = json.load(open(lp if os.path.exists(lp) else os.path.join(DATA, "labels.json")))
     det = json.load(open(os.path.join(DATA, "details.json")))
     os.makedirs(os.path.join(WEB, "hn"), exist_ok=True)
     idx, hn = [], defaultdict(dict)
@@ -27,10 +29,12 @@ def main():
         # status is not a liveness signal (LOGIN_REQUIRED = YouTube's bot wall); oEmbed already dropped dead videos
         c, m = cand[v], meta[v]
         idx.append({
-            "id": v, "t": m["title"], "c": m["channel"], "cu": m.get("channel_url", ""), "k": topic,
+            "id": v, "t": m["title"], "c": m["channel"], "k": topic,
             "d": d.get("dur"), "w": d.get("views"), "u": d.get("date"),
-            "s": c["signal"], "p": c["people"], "f": c["first"], "e": 0 if d.get("embed") is False else 1,
+            "s": round(c["signal"], 1), "p": c["people"], "f": c["first"],
         })
+        if d.get("embed") is False:
+            idx[-1]["e"] = 0
         hn[shard(v)][v] = {
             "desc": d.get("desc", ""),
             "stories": [{"id": s["id"], "t": s["title"], "s": s["score"], "n": s["n"], "by": s["by"], "at": s["t"]} for s in c["stories"][:4]],
@@ -42,11 +46,17 @@ def main():
     def words(t):
         return {w for w in re.findall(r"[a-z0-9]+", t.lower().replace("'", "").replace("’", "")) if w not in STOP}
     ROMAN = {"i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "part", "pt"}
+    # inverted index: a dup with Jaccard >= 0.75 shares all but <=25% of x's words, so it must contain at
+    # least one of x's floor(n/4)+1 rarest words. Only those posting lists are checked (in kept order).
+    df = Counter(t for x in idx for t in words(x["t"]))
+    post = defaultdict(list)
     kept, dropped = [], 0
     for x in idx:
         w = words(x["t"])
         dup = None
-        for y in kept:
+        probe = sorted(w, key=lambda t: df[t])[: len(w) // 4 + 1]
+        for j in sorted({j for t in probe for j in post[t]}):
+            y = kept[j]
             if y["_d"] == x["d"] or not x["d"] or not y["d"] or abs(y["_d"] - x["d"]) <= max(60, 0.1 * x["d"]):
                 inter = len(w & y["_w"])
                 nums = {t for t in w if t.isdigit() or t in ROMAN} ^ {t for t in y["_w"] if t.isdigit() or t in ROMAN}
@@ -55,12 +65,13 @@ def main():
                     break
         if dup:
             dup["p"] += x["p"]
-            dup.setdefault("alt", []).append(x["id"])
             hn[shard(dup["id"])][dup["id"]]["comments"] += hn[shard(x["id"])][x["id"]]["comments"][:3]
             hn[shard(dup["id"])][dup["id"]]["stories"] += hn[shard(x["id"])][x["id"]]["stories"][:2]
             dropped += 1
         else:
             x["_w"], x["_d"] = w, x["d"]
+            for t in w:
+                post[t].append(len(kept))
             kept.append(x)
     for x in kept:
         del x["_w"], x["_d"]

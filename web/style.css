@@ -146,3 +146,11 @@ main{flex:1;min-width:0;padding:0 24px 48px}
 .about ol{padding-left:22px}
 .about .sub{color:var(--mut)}
 .about a{text-decoration:underline;color:#3ea6ff}
+
+/* feeds */
+.feed{margin-bottom:8px}
+.feed .head h2{display:flex;align-items:center;gap:10px}
+.feed .num{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;font-size:14px;font-weight:700}
+.row{display:flex;gap:16px;overflow-x:auto;padding:12px 0 18px;scroll-snap-type:x proximity}
+.row .vc{flex:0 0 300px;scroll-snap-align:start}
+@media (max-width:600px){.row .vc{flex-basis:78vw}}

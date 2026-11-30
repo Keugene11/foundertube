@@ -98,7 +98,7 @@
   }
 
   let gridState = null;
-  function renderGrid({ title, sub = "", list, chips = true, activeTopic = null, sort = null, emptyMsg = "Nothing here yet." }) {
+  function renderGrid({ title, sub = "", list, chips = true, activeTopic = null, sort = null, emptyMsg = "Nothing here yet.", pre = "" }) {
     gridState = { list, shown: 0 };
     const chipHtml = chips ? `<div class="chips">
       <a class="chip ${!activeTopic ? "on" : ""}" href="#/">All</a>
@@ -106,7 +106,7 @@
     </div>` : "";
     const sortHtml = sort ? `<div class="sort">${Object.entries(SORTS).map(([k, s]) =>
       `<a class="chip ${sort.key === k ? "on" : ""}" href="${sort.base}${sort.base.includes("?") ? "&" : "?"}sort=${k}">${s.label}</a>`).join("")}</div>` : "";
-    main.innerHTML = `${chipHtml}<div class="head"><h2>${esc(title)}</h2><span class="sub">${sub}</span>${sortHtml}</div>
+    main.innerHTML = `${chipHtml}${pre}<div class="head"><h2>${esc(title)}</h2><span class="sub">${sub}</span>${sortHtml}</div>
       <div class="grid" id="grid"></div>${list.length ? "" : `<div class="empty">${emptyMsg}</div>`}<button class="more" id="more" hidden>Show more</button>`;
     moreCards();
     $("#more").onclick = moreCards;
@@ -140,6 +140,57 @@
     const key = params.get("sort") || "top";
     const list = sorted(DB.videos.filter(v => v.k === t && ok(v)), key);
     renderGrid({ title: t, sub: `${list.length.toLocaleString()} videos`, list, activeTopic: t, sort: { key, base: `#/t/${encodeURIComponent(t)}` } });
+  }
+  // ---------- feeds: 10 different recipes over the same index ----------
+  const INTERVIEW_RX = /\b(interview|interviews|podcast|conversation|in conversation|fireside|q ?& ?a|ama|chats? with|talks? with|sits down|episode|ep\.? ?\d+|#\d+)\b/i;
+  const DOC_RX = /\b(documentary|full documentary|the story of|history of|inside the|rise and fall|untold|origins?|the making of|how .{0,40}(was built|were built|is made|are made|works))\b/i;
+  const TALK_RX = /\b(talk|keynote|lecture|conference|conf|summit|tedx?|goto|strange loop|cppcon|pycon|jsconf|def ?con|ccc|\dc3|meetup|seminar|colloquium|symposium|workshop)\b/i;
+  const inT = (...ts) => v => ts.includes(v.k);
+  const lg = x => Math.log1p(x || 0);
+  const FEEDS = [
+    { k: "random", n: "Random Rabbit Holes", b: "Anything HN loved, shuffled. Reshuffles every hour.", f: () => true, sc: (v, r) => lg(v.s) * 0.3 + r * 4 },
+    { k: "technical", n: "Deep Technical", b: "Programming, systems, security, hardware and AI. 20 minutes and up.",
+      f: v => inT("Programming", "Systems & Infrastructure", "Security & Hacking", "Hardware & Electronics", "AI & Machine Learning")(v) && v.d >= 1200, sc: (v, r) => lg(v.s) + r },
+    { k: "interviews", n: "Interviews & Conversations", b: "People worth listening to, talking at length.", f: v => v.k !== "Tech Humor & Classics" && INTERVIEW_RX.test(v.t + " " + v.c), sc: (v, r) => lg(v.s) + r },
+    { k: "docs", n: "Documentaries", b: "Stories, histories and how-it-was-built films.",
+      f: v => v.k !== "Tech Humor & Classics" && DOC_RX.test(v.t) || (v.d >= 2400 && !TALK_RX.test(v.t) && !INTERVIEW_RX.test(v.t + " " + v.c) &&
+        inT("History", "Computing History & Retro", "Engineering & How Things Work", "Nature & Earth", "Space", "Biology & Medicine", "Tech Companies & Business", "Cities & Transport", "Energy & Climate")(v)),
+      sc: (v, r) => lg(v.s) + r },
+    { k: "hidden", n: "Hidden Gems", b: "Under 30K views on YouTube, but 3+ people on HN vouched for them.", f: v => v.w && v.w < 30000 && v.p >= 3, sc: (v, r) => v.p + lg(v.s) + r * 2 },
+    { k: "classics", n: "All-Time HN Classics", b: "2015 and earlier. The videos HN kept coming back to.", f: v => +yr(v) <= 2015, sc: v => v.s },
+    { k: "quick", n: "Under 10 Minutes", b: "Short, sharp, worth it.", f: v => v.d && v.d < 600, sc: (v, r) => lg(v.s) + r },
+    { k: "science", n: "Mind-Blowing Science", b: "Physics, space, math, biology, chemistry, nature and the mind.",
+      f: inT("Physics", "Space", "Math", "Biology & Medicine", "Chemistry & Materials", "Nature & Earth", "Psychology & Mind"), sc: (v, r) => lg(v.s) + r },
+    { k: "makers", n: "Builders & Makers", b: "People making things, and how things actually work.",
+      f: inT("Making & DIY", "Engineering & How Things Work", "Hardware & Electronics", "Design"), sc: (v, r) => lg(v.s) + r },
+    { k: "startups", n: "Startups & Tech Business", b: "Founders, companies, keynotes and the money side of tech.",
+      f: inT("Startups & Founders", "Tech Companies & Business", "Keynotes & Launches", "Economics & Finance"), sc: (v, r) => lg(v.s) + r },
+  ];
+  // ranked list for a feed: recipe score + hourly jitter, skip watched/hidden, then spread out channels
+  function feedList(fd) {
+    const s = seen(), seed = Math.floor(Date.now() / 3.6e6);
+    const ranked = DB.videos.filter(v => ok(v) && !s.has(v.id) && fd.f(v))
+      .map(v => [fd.sc(v, (crc32(v.id + fd.k + seed) % 1000) / 1000), v]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+    const per = {}, head = [], tail = [];
+    for (const v of ranked) ((per[v.c] = (per[v.c] || 0) + 1) <= 2 || head.length >= 48 ? head : tail).push(v);
+    return head.concat(tail);
+  }
+  function viewFeeds() {
+    gridState = null;
+    main.innerHTML = `<div class="head"><h2>Feeds</h2><span class="sub">Ten different ways to slice the same ${DB.videos.length.toLocaleString()} videos. Scroll each row sideways.</span></div>` +
+      FEEDS.map((fd, i) => {
+        const list = feedList(fd);
+        return `<section class="feed"><div class="head"><h2><span class="num">${i + 1}</span>${esc(fd.n)}</h2><span class="sub">${esc(fd.b)}</span>
+          <a class="chip" href="#/feed/${fd.k}">See all ${list.length.toLocaleString()}</a></div>
+          <div class="row">${list.slice(0, 12).map((v, j) => card(v, j)).join("")}</div></section>`;
+      }).join("");
+  }
+  function viewFeed(k) {
+    const fd = FEEDS.find(f => f.k === k);
+    if (!fd) return viewFeeds();
+    const list = feedList(fd);
+    renderGrid({ title: fd.n, sub: `${esc(fd.b)} · ${list.length.toLocaleString()} videos`, list, chips: false,
+      pre: `<div class="chips">${FEEDS.map(f => `<a class="chip ${f.k === k ? "on" : ""}" href="#/feed/${f.k}">${esc(f.n)}</a>`).join("")}</div>` });
   }
   function viewForYou() {
     const n = history.length;
@@ -206,8 +257,8 @@
     gridState = null;
     main.innerHTML = `<div class="about">
       <h2>What is this?</h2>
-      <p>FounderTube is YouTube without the algorithm, for people who care about startups and big tech. Every video here was recommended by real people on <a href="https://news.ycombinator.com" target="_blank" rel="noopener">Hacker News</a>: linked in a story or dropped in a comment as "you should watch this".</p>
-      <p>How it was built: every HN story and comment since 2006 (from the open <code>open-index/hacker-news</code> archive) was scanned for YouTube links. Videos that at least two different people pointed to, or that hit the front page, were kept. Then Claude Sonnet read each one and kept only the startup, founder, VC, big tech, AI-company and business-of-tech videos, tagging each with a topic.</p>
+      <p>FounderTube is YouTube without the algorithm: startups and founders, plus the best talks, documentaries, explainers and classics on every subject Hacker News cares about. Every video here was recommended by real people on <a href="https://news.ycombinator.com" target="_blank" rel="noopener">Hacker News</a>: linked in a story or dropped in a comment as "you should watch this".</p>
+      <p>How it was built: every HN story and comment since 2006 (from the open <code>open-index/hacker-news</code> archive) was scanned for YouTube links. Videos that at least two different people pointed to, or that hit the front page, were kept. Then Claude read each one, kept anything genuinely worth watching (dropping music videos, memes, ads and outrage segments) and tagged it with one of ${DB.topics.length} topics.</p>
       <p>Ranking is by how many distinct HN users recommended a video, plus the upvotes on stories that linked it. Thumbnails are the frame from the middle of the video, not the uploaded clickbait thumbnail. "For You" learns from what you open, entirely in your browser. No account, no tracking.</p>
       <p>Each video page shows the HN comments that recommended it, with links back to the threads.</p>
       <p>Data: <a href="data/videos.json">videos.json</a> (the whole index, take it and build your own).</p>
@@ -223,7 +274,7 @@
     const rel = related(v);
     main.innerHTML = `<div class="watch">
       <div class="primary">
-        <div class="player">${v.e ? `<iframe src="https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0&modestbranding=1" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen title="${esc(v.t)}"></iframe>`
+        <div class="player">${v.e !== 0 ? `<iframe src="https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0&modestbranding=1" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen title="${esc(v.t)}"></iframe>`
           : `<div class="noembed"><div>This video can't be embedded.<br><br><a href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener">Watch it on YouTube</a></div></div>`}</div>
         <h1>${esc(v.t)}</h1>
         <div class="owner">${avatar(v.c)}<div><a class="name" href="#/c/${encodeURIComponent(v.c)}">${esc(v.c)}</a></div>
@@ -274,7 +325,7 @@
   // ---------- sidebar ----------
   function renderSide(path) {
     const link = (href, icon, label, n = "") => `<a href="${href}" class="${path === href ? "on" : ""}">${ic(icon)}<span>${esc(label)}</span>${n !== "" ? `<span class="n">${n}</span>` : ""}</a>`;
-    side.innerHTML = link("#/", "home", "Home") + link("#/foryou", "you", "For You") +
+    side.innerHTML = link("#/", "home", "Home") + link("#/feeds", "shuffle", "Feeds") + link("#/foryou", "you", "For You") +
       link("#/?sort=recent", "fire", "Recently shared") + link("#/?sort=long", "clock", "Deep dives") +
       "<hr>" + link("#/history", "hist", "History") + link("#/saved", "save", "Watch later", saved.size || "") +
       link("#/import", "yt", ytSeen.size ? "YouTube history" : "Hide YouTube-watched", ytSeen.size ? DB.videos.filter(v => ytSeen.has(v.id)).length : "") +
@@ -296,13 +347,15 @@
     else if (seg[0] === "t" && seg[1]) viewTopic(seg[1], params);
     else if (seg[0] === "c" && seg[1]) viewChannel(seg[1]);
     else if (seg[0] === "foryou") viewForYou();
+    else if (seg[0] === "feeds") viewFeeds();
+    else if (seg[0] === "feed" && seg[1]) viewFeed(seg[1]);
     else if (seg[0] === "history") viewHistory();
     else if (seg[0] === "saved") viewSaved();
     else if (seg[0] === "about") viewAbout();
     else if (seg[0] === "import") viewImport();
     else if (seg[0] === "search") viewSearch(params.get("q") || "");
     else viewHome(params);
-    const t = seg[0] === "watch" ? byId.get(seg[1])?.t : seg[1] || ({ foryou: "For You", history: "History", saved: "Watch later", about: "About", search: params.get("q") }[seg[0]]);
+    const t = seg[0] === "watch" ? byId.get(seg[1])?.t : seg[1] || ({ feeds: "Feeds", feed: "Feeds", foryou: "For You", history: "History", saved: "Watch later", about: "About", search: params.get("q") }[seg[0]]);
     document.title = t ? `${t} · FounderTube` : "FounderTube";
     if (seg[0] !== "watch") window.scrollTo(0, 0);
   }
