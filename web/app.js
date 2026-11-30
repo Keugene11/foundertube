@@ -4,11 +4,6 @@
   const main = $("#main"), side = $("#side");
   const PAGE = 48;
   let DB = null, byId = new Map(), shardCache = new Map(), SHARDS = 64;
-  // founder shows: full catalogs of founder/VC channels + tech news shows (data/shows.json)
-  let SH = { shows: [], videos: [] }, shById = new Map(), showByKey = new Map(), sdCache = new Map();
-  const vid = id => byId.get(id) || shById.get(id);
-  const showOf = v => v && v.sh ? showByKey.get(v.sh) : null;
-  const chName = v => showOf(v)?.n || v.c;
 
   // ---------- storage (best effort) ----------
   const store = {
@@ -36,12 +31,6 @@
     if (!shardCache.has(s)) shardCache.set(s, fetch(`data/hn/${s}.json`).then(r => r.json()).catch(() => ({})));
     return (await shardCache.get(s))[id] || { stories: [], comments: [] };
   }
-  async function showDesc(id) {
-    const s = crc32(id) % (SH.shards || 64);
-    if (!sdCache.has(s)) sdCache.set(s, fetch(`data/sd/${s}.json`).then(r => r.json()).catch(() => ({})));
-    return (await sdCache.get(s))[id] || "";
-  }
-  const agoU = u => u ? ago(Date.parse(u) / 1000) : "";
 
   const ICON = {
     home: '<path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/>',
@@ -55,8 +44,6 @@
     yt: '<path d="M14 3h7v7M10 14L21 3M19 14v6a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1h6"/>',
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
     shuffle: '<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
-    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>',
-    news: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/>',
   };
   const ic = n => `<svg viewBox="0 0 24 24">${ICON[n]}</svg>`;
 
@@ -91,27 +78,10 @@
     short: { label: "Under 20 min", filter: v => v.d && v.d < 1200, f: (a, b) => b.s - a.s },
     long: { label: "Deep dives (1h+)", filter: v => v.d && v.d >= 3600, f: (a, b) => b.s - a.s },
   };
-  const SHOW_SORTS = {
-    latest: { label: "Latest", f: (a, b) => b.u.localeCompare(a.u) },
-    views: { label: "Most viewed", f: (a, b) => b.w - a.w },
-    month: { label: "Hot this month", filter: v => v.u >= isoDaysAgo(30), f: (a, b) => b.w - a.w },
-    year: { label: "Best this year", filter: v => v.u >= isoDaysAgo(365), f: (a, b) => b.w - a.w },
-    long: { label: "Deep dives (1h+)", filter: v => v.d >= 3600, f: (a, b) => b.u.localeCompare(a.u) },
-  };
-  function isoDaysAgo(n) { return new Date(Date.now() - n * 864e5).toISOString().slice(0, 10); }
 
   // ---------- views ----------
   function card(v, i) {
     const watched = seen().has(v.id);
-    const hv = byId.get(v.id), sh = v.sh ? showOf(v) : null;
-    if (sh) return `<div class="vc" tabindex="-1" data-id="${v.id}" data-i="${i}">
-      <div class="thumb"><img loading="lazy" src="${thumb(v.id)}" onerror="this.onerror=null;this.src='https://i.ytimg.com/vi/${v.id}/hqdefault.jpg'" alt="">
-        <span class="dur">${fmtDur(v.d)}</span>${watched ? '<span class="seen"></span>' : ""}${sh.kind === "news" ? '<span class="tag">NEWS</span>' : ""}</div>
-      <div class="meta">${avatar(sh.n)}<div>
-        <h3 class="t" title="${esc(v.t)}">${esc(v.t)}</h3>
-        <div class="ch">${esc(sh.n)}</div>
-        <div class="st">${hv ? `<span class="hn">▲ ${hv.p}</span> on HN · ` : ""}${fmtN(v.w)} views · ${agoU(v.u)}</div>
-      </div></div></div>`;
     return `<div class="vc" tabindex="-1" data-id="${v.id}" data-i="${i}">
       <div class="thumb"><img loading="lazy" src="${thumb(v.id)}" onerror="this.onerror=null;this.src='https://i.ytimg.com/vi/${v.id}/hqdefault.jpg'" alt="">
         ${v.d ? `<span class="dur">${fmtDur(v.d)}</span>` : ""}${watched ? '<span class="seen"></span>' : ""}</div>
@@ -123,15 +93,15 @@
   }
 
   let gridState = null;
-  function renderGrid({ title, sub = "", list, chips = true, activeTopic = null, sort = null, emptyMsg = "Nothing here yet.", pre = "" }) {
+  function renderGrid({ title, sub = "", list, chips = true, activeTopic = null, sort = null, emptyMsg = "Nothing here yet." }) {
     gridState = { list, shown: 0 };
     const chipHtml = chips ? `<div class="chips">
       <a class="chip ${!activeTopic ? "on" : ""}" href="#/">All</a>
       ${DB.topics.map(([t]) => `<a class="chip ${activeTopic === t ? "on" : ""}" href="#/t/${encodeURIComponent(t)}">${esc(t)}</a>`).join("")}
     </div>` : "";
-    const sortHtml = sort ? `<div class="sort">${Object.entries(sort.sorts || SORTS).map(([k, s]) =>
+    const sortHtml = sort ? `<div class="sort">${Object.entries(SORTS).map(([k, s]) =>
       `<a class="chip ${sort.key === k ? "on" : ""}" href="${sort.base}${sort.base.includes("?") ? "&" : "?"}sort=${k}">${s.label}</a>`).join("")}</div>` : "";
-    main.innerHTML = `${chipHtml}${pre}<div class="head"><h2>${esc(title)}</h2><span class="sub">${sub}</span>${sortHtml}</div>
+    main.innerHTML = `${chipHtml}<div class="head"><h2>${esc(title)}</h2><span class="sub">${sub}</span>${sortHtml}</div>
       <div class="grid" id="grid"></div>${list.length ? "" : `<div class="empty">${emptyMsg}</div>`}<button class="more" id="more" hidden>Show more</button>`;
     moreCards();
     $("#more").onclick = moreCards;
@@ -159,79 +129,7 @@
   function viewHome(params) {
     const key = params.get("sort") || "top";
     const list = sorted(DB.videos.filter(v => !hidden.has(v.id)), key);
-    const perShowCount = {};
-    const fresh = SH.videos.filter(v => showOf(v)?.kind === "interviews" && v.d >= 1200 && v.u >= isoDaysAgo(21) && !hidden.has(v.id))
-      .sort((a, b) => b.w - a.w).filter((v, _, arr, c = (perShowCount[v.sh] = (perShowCount[v.sh] || 0) + 1)) => c <= 2).slice(0, 9);
-    const pre = key === "top" && fresh.length ? `<div class="head"><h2>New founder interviews</h2>
-      <span class="sub">Most watched episodes of the last 3 weeks</span><a class="chip" href="#/shows">See all ${SH.videos.length.toLocaleString()}</a></div>
-      <div class="grid shelf">${fresh.map((v, i) => card(v, i)).join("")}</div><hr class="sep">` : "";
-    renderGrid({ title: "Recommended on Hacker News", sub: `${DB.videos.length.toLocaleString()} videos HN users pointed to`, list, sort: { key, base: "#/" }, pre });
-  }
-  function viewShows(key, params) {
-    const sh = key && showByKey.get(key);
-    if (key && !sh) { main.innerHTML = '<div class="empty">Unknown show.</div>'; return; }
-    const kind = sh ? sh.kind : params.get("kind") === "news" ? "news" : "interviews";
-    const skey = params.get("sort") || "latest";
-    const s = SHOW_SORTS[skey] || SHOW_SORTS.latest;
-    let list = SH.videos.filter(v => !hidden.has(v.id) && (sh ? v.sh === key : showOf(v)?.kind === kind));
-    if (s.filter) list = list.filter(s.filter);
-    list.sort(s.f);
-    const peers = SH.shows.filter(x => x.kind === kind);
-    const all = kind === "news" ? "#/shows?kind=news" : "#/shows";
-    const pre = `<div class="chips"><a class="chip ${!sh ? "on" : ""}" href="${all}">All ${kind === "news" ? "news shows" : "shows"}</a>
-      ${peers.map(x => `<a class="chip ${key === x.k ? "on" : ""}" href="#/s/${x.k}">${esc(x.n)}</a>`).join("")}</div>`;
-    const total = SH.videos.filter(v => sh ? v.sh === key : showOf(v)?.kind === kind).length;
-    renderGrid({
-      title: sh ? sh.n : kind === "news" ? "Tech news shows" : "Founder interviews",
-      sub: sh ? `${esc(sh.b)} · ${total.toLocaleString()} episodes · <a href="https://www.youtube.com/channel/${sh.cid}" target="_blank" rel="noopener">YouTube ↗</a>`
-        : kind === "news" ? `Last 4 months from ${peers.length} shows` : `${total.toLocaleString()} full episodes from ${peers.length} founder and investor shows. No clips, no shorts.`,
-      list, chips: false, pre,
-      sort: { key: skey, base: sh ? `#/s/${key}` : all, sorts: SHOW_SORTS },
-    });
-  }
-
-  // ---------- news: live from the HN Algolia API ----------
-  const ALG = "https://hn.algolia.com/api/v1/";
-  const STARTUP_RX = /\b(startups?|founders?|co-?founders?|raises?|raised|raising|funding|seed|series [a-f]|yc|y combinator|acqui\w*|ipo|valuation|valued|layoffs?|laid off|unicorns?|vcs?|venture|investors?|arr|revenue|bankrupt\w*|shut(s|ting)? down|pivot\w*|ceo|cfo|cto|antitrust|openai|anthropic|nvidia|stripe|sequoia|a16z|\$\d+[bm]|billion|launch hn|acquihire|ftc|doj|lawsuit|sues|sued)\b/i;
-  const NEWS_TABS = {
-    week: { label: "Top this week", load: async () => (await alg("search", { tags: "story", numericFilters: `created_at_i>${now() - 7 * 86400},points>40`, hitsPerPage: 1000 }))
-      .filter(h => STARTUP_RX.test(h.title)).sort((a, b) => b.points - a.points).slice(0, 60) },
-    today: { label: "Last 24 hours", load: async () => (await alg("search_by_date", { tags: "story", numericFilters: `created_at_i>${now() - 86400},points>8`, hitsPerPage: 1000 }))
-      .filter(h => STARTUP_RX.test(h.title)).sort((a, b) => b.points - a.points).slice(0, 60) },
-    launches: { label: "YC launches", load: async () => (await alg("search_by_date", { query: "\"Launch HN\"", restrictSearchableAttributes: "title", tags: "story", hitsPerPage: 60 }))
-      .filter(h => /^launch hn/i.test(h.title)) },
-    show: { label: "Show HN", load: async () => (await alg("search", { tags: "show_hn", numericFilters: `created_at_i>${now() - 7 * 86400},points>20`, hitsPerPage: 60 })) },
-  };
-  const newsCache = {};
-  const now = () => Math.floor(Date.now() / 1000);
-  async function alg(path, p) {
-    p.attributesToRetrieve = "title,url,points,num_comments,created_at_i,author"; p.attributesToHighlight = "";
-    const r = await fetch(ALG + path + "?" + new URLSearchParams(p));
-    if (!r.ok) throw new Error(r.status);
-    return (await r.json()).hits.filter(h => h.title);
-  }
-  async function viewNews(params) {
-    gridState = null;
-    const tab = NEWS_TABS[params.get("tab")] ? params.get("tab") : "week";
-    const week = SH.videos.filter(v => showOf(v)?.kind === "news" && !hidden.has(v.id) && v.u >= isoDaysAgo(7)).sort((a, b) => b.w - a.w);
-    const picked = new Set(), shelf = week.filter(v => !picked.has(v.sh) && picked.add(v.sh));
-    main.innerHTML = `<div class="head"><h2>Startup news</h2><span class="sub">Live from Hacker News: funding, launches, acquisitions, layoffs and the companies behind them</span></div>
-      <div class="head"><h2>Latest from news shows</h2><span class="sub">TBPN, All-In, Bloomberg Tech, The Information and more</span><a class="chip" href="#/shows?kind=news">See all</a></div>
-      <div class="grid shelf">${shelf.slice(0, 3).map((v, i) => card(v, i)).join("")}</div>
-      <hr class="sep"><div class="head"><h2>On Hacker News</h2></div>
-      <div class="chips ntabs">${Object.entries(NEWS_TABS).map(([k, t]) => `<a class="chip ${k === tab ? "on" : ""}" href="#/news?tab=${k}">${t.label}</a>`).join("")}</div>
-      <ol class="nl" id="nl"><li class="sub">Loading…</li></ol>`;
-    let hits;
-    try { hits = await (newsCache[tab] ||= NEWS_TABS[tab].load().catch(e => { delete newsCache[tab]; throw e; })); }
-    catch { if (location.hash.startsWith("#/news")) $("#nl").innerHTML = '<li class="sub">Could not reach Hacker News. Try again in a bit.</li>'; return; }
-    if (!location.hash.startsWith("#/news") || !$("#nl")) return;
-    $("#nl").innerHTML = hits.length ? hits.map(h => {
-      const hn = `https://news.ycombinator.com/item?id=${h.objectID}`;
-      let dom = ""; try { dom = h.url ? new URL(h.url).hostname.replace(/^www\./, "") : ""; } catch {}
-      return `<li class="ni"><div class="pts">▲ ${h.points}</div><div style="min-width:0">
-        <a class="tt" href="${esc(h.url || hn)}" target="_blank" rel="noopener">${esc(h.title)}</a>${dom ? ` <span class="dom">${esc(dom)}</span>` : ""}
-        <div class="sm"><a href="${hn}" target="_blank" rel="noopener">${h.num_comments || 0} comments</a> · ${esc(h.author)} · ${ago(h.created_at_i)}</div></div></li>`;
-    }).join("") : '<li class="sub">Nothing yet.</li>';
+    renderGrid({ title: "Home", sub: `${DB.videos.length.toLocaleString()} videos Hacker News recommended`, list, sort: { key, base: "#/" } });
   }
   function viewTopic(t, params) {
     const key = params.get("sort") || "top";
@@ -246,13 +144,13 @@
     });
   }
   function viewHistory() {
-    const list = [...history].reverse().map(h => vid(h.id)).filter(Boolean);
+    const list = [...history].reverse().map(h => byId.get(h.id)).filter(Boolean);
     const uniq = [...new Map(list.map(v => [v.id, v])).values()];
     renderGrid({ title: "History", sub: uniq.length ? `<a href="#" id="clearH">Clear history</a>` : "", list: uniq, chips: false, emptyMsg: "Videos you open show up here." });
     const c = $("#clearH"); if (c) c.onclick = e => { e.preventDefault(); history = []; store.set("ft-history", history); route(); };
   }
   function viewSaved() {
-    const list = [...saved].reverse().map(id => vid(id)).filter(Boolean);
+    const list = [...saved].reverse().map(id => byId.get(id)).filter(Boolean);
     renderGrid({ title: "Watch later", list, chips: false, emptyMsg: "Hit Save on any video to keep it here." });
   }
   function viewChannel(name) {
@@ -262,12 +160,11 @@
   function viewSearch(q) {
     $("#q").value = q;
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const pool = DB.videos.concat(SH.videos.filter(v => !byId.has(v.id)));
-    const list = pool.map(v => {
-      const hay = (v.t + " " + chName(v) + " " + (v.k || "")).toLowerCase();
+    const list = DB.videos.map(v => {
+      const hay = (v.t + " " + v.c + " " + v.k).toLowerCase();
       let sc = 0;
       for (const t of terms) { if (!hay.includes(t)) return null; sc += v.t.toLowerCase().includes(t) ? 2 : 1; }
-      return [sc + (v.sh && !byId.has(v.id) ? Math.log1p(v.w || 0) * 0.15 : Math.log1p(v.s) * 0.5), v];
+      return [sc + Math.log1p(v.s) * 0.5, v];
     }).filter(Boolean).sort((a, b) => b[0] - a[0]).map(x => x[1]);
     renderGrid({ title: `Results for “${q}”`, sub: `${list.length} videos`, list, chips: false, emptyMsg: "No matches. Try a company or founder name." });
   }
@@ -279,13 +176,11 @@
       <p>How it was built: every HN story and comment since 2006 (from the open <code>open-index/hacker-news</code> archive) was scanned for YouTube links. Videos that at least two different people pointed to, or that hit the front page, were kept. Then Claude Sonnet read each one and kept only the startup, founder, VC, big tech, AI-company and business-of-tech videos, tagging each with a topic.</p>
       <p>Ranking is by how many distinct HN users recommended a video, plus the upvotes on stories that linked it. Thumbnails are the frame from the middle of the video, not the uploaded clickbait thumbnail. "For You" learns from what you open, entirely in your browser. No account, no tracking.</p>
       <p>Each video page shows the HN comments that recommended it, with links back to the threads.</p>
-      <p><b>Founder interviews</b> are the full catalogs of ${SH.shows.filter(s => s.kind === "interviews").length} founder and investor shows (YC, Lenny's, 20VC, Acquired, Founders, Dwarkesh, No Priors, Stanford eCorner and more), full episodes only, no clips or shorts. <b>Startup news</b> pulls live from Hacker News (funding, YC launches, acquisitions, layoffs) next to the latest episodes of TBPN, All-In, Bloomberg Tech, The Information and other news shows.</p>
       <p>Data: <a href="data/videos.json">videos.json</a> (the whole index, take it and build your own).</p>
     </div>`;
   }
 
   async function viewWatch(id) {
-    if (!byId.has(id) && shById.has(id)) return viewWatchShow(id);
     const v = byId.get(id);
     if (!v) { main.innerHTML = `<div class="empty">That video isn't in the index. <a href="https://www.youtube.com/watch?v=${esc(id)}">Open on YouTube</a></div>`; return; }
     gridState = null;
@@ -330,51 +225,6 @@
       ${stories}${comments}`;
     main.querySelectorAll(".cm .x").forEach(x => x.onclick = () => x.classList.toggle("clip"));
   }
-  function player(id, v) {
-    return v.e !== 0 ? `<iframe src="https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0&modestbranding=1" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen title="${esc(v.t)}"></iframe>`
-      : `<div class="noembed"><div>This video can't be embedded.<br><br><a href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener">Watch it on YouTube</a></div></div>`;
-  }
-  function rvCard(r) {
-    const hv = byId.get(r.id), sh = r.sh ? showOf(r) : null;
-    return `<div class="rv" data-id="${r.id}">
-      <div class="thumb"><img loading="lazy" src="${thumb(r.id)}" onerror="this.onerror=null;this.src='https://i.ytimg.com/vi/${r.id}/hqdefault.jpg'" alt="">${r.d ? `<span class="dur">${fmtDur(r.d)}</span>` : ""}</div>
-      <div><h3 class="t">${esc(r.t)}</h3><div class="ch">${esc(chName(r))}</div><div class="st">${sh ? `${hv ? `<span class="hn">▲ ${hv.p}</span> · ` : ""}${fmtN(r.w)} views · ${agoU(r.u)}` : `<span class="hn">▲ ${r.p}</span> · ${yr(r)}`}</div></div></div>`;
-  }
-  async function viewWatchShow(id) {
-    const v = shById.get(id), sh = showOf(v);
-    gridState = null;
-    history = history.filter(h => h.id !== id).concat({ id, at: now() }).slice(-500);
-    store.set("ft-history", history);
-    const s = seen();
-    const rel = SH.videos.filter(x => x.id !== id && !hidden.has(x.id) && (x.sh === v.sh || showOf(x)?.kind === sh.kind)).map(x => {
-      let sc = Math.log1p(x.w) * 0.3 + (x.sh === v.sh ? 2 : 0) + (s.has(x.id) ? -3 : 0) + (crc32(x.id + id) % 100) / 60;
-      return [sc, x];
-    }).sort((a, b) => b[0] - a[0]).slice(0, 20).map(x => x[1]);
-    main.innerHTML = `<div class="watch">
-      <div class="primary">
-        <div class="player">${player(id, v)}</div>
-        <h1>${esc(v.t)}</h1>
-        <div class="owner">${avatar(sh.n)}<div><a class="name" href="#/s/${v.sh}">${esc(sh.n)}</a><div class="subs">${esc(sh.b)}</div></div>
-          <div class="acts">
-            <button class="btn ${saved.has(id) ? "on" : ""}" id="saveBtn">${ic("save")}${saved.has(id) ? "Saved" : "Save"}</button>
-            <a class="btn" href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener">${ic("yt")}YouTube</a>
-            <button class="btn" id="hideBtn" title="Hide">${ic("x")}Not for me</button>
-          </div></div>
-        <div class="desc clip" id="desc"><b>${fmtN(v.w)} views · ${v.u} · <a href="#/s/${v.sh}">${esc(sh.n)}</a></b><span id="descTxt"></span></div>
-        <div class="why"><h3>More from ${esc(sh.n)}</h3><div class="sub">${SH.videos.filter(x => x.sh === v.sh).length} episodes. <a href="#/s/${v.sh}?sort=views">Most watched</a> · <a href="#/s/${v.sh}">Latest</a></div></div>
-      </div>
-      <aside class="upnext"><h4>Up next</h4>${rel.map(rvCard).join("")}</aside>
-    </div>`;
-    window.scrollTo(0, 0);
-    upNext = rel[0]?.id;
-    $("#saveBtn").onclick = () => { saved.has(id) ? saved.delete(id) : saved.add(id); store.set("ft-saved", [...saved]); const b = $("#saveBtn"); b.classList.toggle("on"); b.innerHTML = ic("save") + (saved.has(id) ? "Saved" : "Save"); };
-    $("#hideBtn").onclick = () => { hidden.add(id); store.set("ft-hidden", [...hidden]); $("#hideBtn").textContent = "Hidden"; };
-    $("#desc").onclick = e => { if (e.target.closest("a")) return; $("#desc").classList.toggle("clip"); };
-    const d = await showDesc(id);
-    if (location.hash !== `#/watch/${id}`) return;
-    $("#descTxt").textContent = d ? "\n" + d : "";
-    if (!d) $("#desc").classList.remove("clip");
-  }
   function related(v) {
     const s = seen();
     return DB.videos.filter(x => x.id !== v.id && !hidden.has(x.id)).map(x => {
@@ -390,13 +240,10 @@
   // ---------- sidebar ----------
   function renderSide(path) {
     const link = (href, icon, label, n = "") => `<a href="${href}" class="${path === href ? "on" : ""}">${ic(icon)}<span>${esc(label)}</span>${n !== "" ? `<span class="n">${n}</span>` : ""}</a>`;
-    const showLinks = kind => SH.shows.filter(s => s.kind === kind).map(s => link(`#/s/${s.k}`, "dot", s.n, SH.videos.filter(v => v.sh === s.k).length)).join("");
     side.innerHTML = link("#/", "home", "Home") + link("#/foryou", "you", "For You") +
-      link("#/shows", "mic", "Founder interviews") + link("#/news", "news", "Startup news") +
       link("#/?sort=recent", "fire", "Recently shared") + link("#/?sort=long", "clock", "Deep dives") +
       "<hr>" + link("#/history", "hist", "History") + link("#/saved", "save", "Watch later", saved.size || "") +
-      (SH.shows.length ? `<hr><h4>Founder shows</h4>` + showLinks("interviews") + `<hr><h4>News shows</h4>` + showLinks("news") : "") +
-      `<hr><h4>HN topics</h4>` + DB.topics.map(([t, n]) => link(`#/t/${encodeURIComponent(t)}`, "dot", t, n)).join("") +
+      `<hr><h4>Topics</h4>` + DB.topics.map(([t, n]) => link(`#/t/${encodeURIComponent(t)}`, "dot", t, n)).join("") +
       "<hr>" + link("#/about", "info", "About") +
       `<div class="foot">Every video was recommended by people on Hacker News. Inspired by <a href="https://karpathy.bearblog.dev/hacker-tube/" target="_blank" rel="noopener">HackerTube</a>.</div>`;
   }
@@ -413,17 +260,13 @@
     if (seg[0] === "watch" && seg[1]) viewWatch(seg[1]);
     else if (seg[0] === "t" && seg[1]) viewTopic(seg[1], params);
     else if (seg[0] === "c" && seg[1]) viewChannel(seg[1]);
-    else if (seg[0] === "s" && seg[1]) viewShows(seg[1], params);
-    else if (seg[0] === "shows") viewShows(null, params);
-    else if (seg[0] === "news") viewNews(params);
     else if (seg[0] === "foryou") viewForYou();
     else if (seg[0] === "history") viewHistory();
     else if (seg[0] === "saved") viewSaved();
     else if (seg[0] === "about") viewAbout();
     else if (seg[0] === "search") viewSearch(params.get("q") || "");
     else viewHome(params);
-    const t = seg[0] === "watch" ? vid(seg[1])?.t : seg[0] === "s" ? showByKey.get(seg[1])?.n : seg[1] ||
-      ({ foryou: "For You", history: "History", saved: "Watch later", about: "About", search: params.get("q"), shows: "Founder interviews", news: "Startup news" }[seg[0]]);
+    const t = seg[0] === "watch" ? byId.get(seg[1])?.t : seg[1] || ({ foryou: "For You", history: "History", saved: "Watch later", about: "About", search: params.get("q") }[seg[0]]);
     document.title = t ? `${t} · FounderTube` : "FounderTube";
     if (seg[0] !== "watch") window.scrollTo(0, 0);
   }
@@ -468,13 +311,9 @@
     else if (e.key === "g") gPending = true;
   });
 
-  Promise.all([
-    fetch("data/videos.json").then(r => r.json()),
-    fetch("data/shows.json").then(r => r.json()).catch(() => null),
-  ]).then(([d, s]) => {
+  fetch("data/videos.json").then(r => r.json()).then(d => {
     DB = d; SHARDS = d.shards || 64;
     d.videos.forEach(v => byId.set(v.id, v));
-    if (s) { SH = s; s.shows.forEach(x => showByKey.set(x.k, x)); s.videos.forEach(v => shById.set(v.id, v)); }
     window.addEventListener("hashchange", route);
     route();
   }).catch(() => { main.innerHTML = '<div class="empty">Could not load the video index.</div>'; });
