@@ -175,22 +175,12 @@
     for (const v of ranked) ((per[v.c] = (per[v.c] || 0) + 1) <= 2 || head.length >= 48 ? head : tail).push(v);
     return head.concat(tail);
   }
-  function viewFeeds() {
-    gridState = null;
-    main.innerHTML = `<div class="head"><h2>Feeds</h2><span class="sub">Ten different ways to slice the same ${DB.videos.length.toLocaleString()} videos. Scroll each row sideways.</span></div>` +
-      FEEDS.map((fd, i) => {
-        const list = feedList(fd);
-        return `<section class="feed"><div class="head"><h2><span class="num">${i + 1}</span>${esc(fd.n)}</h2><span class="sub">${esc(fd.b)}</span>
-          <a class="chip" href="#/feed/${fd.k}">See all ${list.length.toLocaleString()}</a></div>
-          <div class="row">${list.slice(0, 12).map((v, j) => card(v, j)).join("")}</div></section>`;
-      }).join("");
-  }
   function viewFeed(k) {
     const fd = FEEDS.find(f => f.k === k);
-    if (!fd) return viewFeeds();
+    if (!fd) return viewFeed(FEEDS[0].k);
     const list = feedList(fd);
     renderGrid({ title: fd.n, sub: `${esc(fd.b)} · ${list.length.toLocaleString()} videos`, list, chips: false,
-      pre: `<div class="chips">${FEEDS.map(f => `<a class="chip ${f.k === k ? "on" : ""}" href="#/feed/${f.k}">${esc(f.n)}</a>`).join("")}</div>` });
+      pre: `<div class="chips">${FEEDS.map((f, i) => `<a class="chip ${f.k === k ? "on" : ""}" href="#/feed/${f.k}">${i + 1}. ${esc(f.n)}</a>`).join("")}</div>` });
   }
   function viewForYou() {
     const n = history.length;
@@ -325,8 +315,9 @@
   // ---------- sidebar ----------
   function renderSide(path) {
     const link = (href, icon, label, n = "") => `<a href="${href}" class="${path === href ? "on" : ""}">${ic(icon)}<span>${esc(label)}</span>${n !== "" ? `<span class="n">${n}</span>` : ""}</a>`;
-    side.innerHTML = link("#/", "home", "Home") + link("#/feeds", "shuffle", "Feeds") + link("#/foryou", "you", "For You") +
+    side.innerHTML = link("#/", "home", "Home") + link("#/foryou", "you", "For You") +
       link("#/?sort=recent", "fire", "Recently shared") + link("#/?sort=long", "clock", "Deep dives") +
+      `<hr><h4>Feeds</h4>` + FEEDS.map((f, i) => link(`#/feed/${f.k}`, "shuffle", `${i + 1}. ${f.n}`)).join("") +
       "<hr>" + link("#/history", "hist", "History") + link("#/saved", "save", "Watch later", saved.size || "") +
       link("#/import", "yt", ytSeen.size ? "YouTube history" : "Hide YouTube-watched", ytSeen.size ? DB.videos.filter(v => ytSeen.has(v.id)).length : "") +
       `<hr><h4>Topics</h4>` + DB.topics.map(([t, n]) => link(`#/t/${encodeURIComponent(t)}`, "dot", t, n)).join("") +
@@ -347,7 +338,7 @@
     else if (seg[0] === "t" && seg[1]) viewTopic(seg[1], params);
     else if (seg[0] === "c" && seg[1]) viewChannel(seg[1]);
     else if (seg[0] === "foryou") viewForYou();
-    else if (seg[0] === "feeds") viewFeeds();
+    else if (seg[0] === "feeds") viewFeed(FEEDS[0].k);
     else if (seg[0] === "feed" && seg[1]) viewFeed(seg[1]);
     else if (seg[0] === "history") viewHistory();
     else if (seg[0] === "saved") viewSaved();
@@ -355,7 +346,7 @@
     else if (seg[0] === "import") viewImport();
     else if (seg[0] === "search") viewSearch(params.get("q") || "");
     else viewHome(params);
-    const t = seg[0] === "watch" ? byId.get(seg[1])?.t : seg[1] || ({ feeds: "Feeds", feed: "Feeds", foryou: "For You", history: "History", saved: "Watch later", about: "About", search: params.get("q") }[seg[0]]);
+    const t = seg[0] === "watch" ? byId.get(seg[1])?.t : seg[0] === "feed" ? FEEDS.find(f => f.k === seg[1])?.n : seg[1] || ({ feeds: "Feeds", foryou: "For You", history: "History", saved: "Watch later", about: "About", search: params.get("q") }[seg[0]]);
     document.title = t ? `${t} · FounderTube` : "FounderTube";
     if (seg[0] !== "watch") window.scrollTo(0, 0);
   }
