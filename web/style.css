@@ -154,3 +154,8 @@ main{flex:1;min-width:0;padding:0 24px 48px}
 .row{display:flex;gap:16px;overflow-x:auto;padding:12px 0 18px;scroll-snap-type:x proximity}
 .row .vc{flex:0 0 300px;scroll-snap-align:start}
 @media (max-width:600px){.row .vc{flex-basis:78vw}}
+.thumb .seenbtn{position:absolute;top:8px;right:8px;border:0;border-radius:6px;padding:4px 8px;background:rgba(0,0,0,.75);color:#fff;font-size:12px;font-weight:600;cursor:pointer;opacity:0;transition:opacity .15s}
+.vc:hover .seenbtn,.vc.sel .seenbtn{opacity:1}
+.thumb .seenbtn:hover{background:var(--accent)}
+@media (hover:none){.thumb .seenbtn{opacity:.85}}
+.vc.gone{opacity:0;transform:scale(.96);transition:opacity .18s,transform .18s}

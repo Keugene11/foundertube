@@ -17,7 +17,8 @@
   const unpack = s => new Set((s || "").match(/.{11}/g) || []);
   let ytSeen = unpack(store.get("ft-yt", ""));
   let showYt = store.get("ft-yt-show", false);
-  const ok = v => !hidden.has(v.id) && (showYt || !ytSeen.has(v.id));
+  let marked = new Set(store.get("ft-marked", []));   // "Seen it" button on cards
+  const ok = v => !hidden.has(v.id) && !marked.has(v.id) && (showYt || !ytSeen.has(v.id));
   const seen = () => new Set(history.map(h => h.id));
 
   // ---------- helpers ----------
@@ -89,7 +90,7 @@
     const watched = seen().has(v.id);
     return `<div class="vc" tabindex="-1" data-id="${v.id}" data-i="${i}">
       <div class="thumb"><img loading="lazy" src="${thumb(v.id)}" onerror="this.onerror=null;this.src='https://i.ytimg.com/vi/${v.id}/hqdefault.jpg'" alt="">
-        ${v.d ? `<span class="dur">${fmtDur(v.d)}</span>` : ""}${watched || ytSeen.has(v.id) ? '<span class="seen"></span>' : ""}</div>
+        ${v.d ? `<span class="dur">${fmtDur(v.d)}</span>` : ""}${watched || ytSeen.has(v.id) ? '<span class="seen"></span>' : ""}<button class="seenbtn" title="Seen it, hide this">Seen it</button></div>
       <div class="meta">${avatar(v.c)}<div>
         <h3 class="t" title="${esc(v.t)}">${esc(v.t)}</h3>
         <div class="ch">${esc(v.c)}</div>
@@ -147,7 +148,13 @@
   const TALK_RX = /\b(talk|keynote|lecture|conference|conf|summit|tedx?|goto|strange loop|cppcon|pycon|jsconf|def ?con|ccc|\dc3|meetup|seminar|colloquium|symposium|workshop)\b/i;
   const inT = (...ts) => v => ts.includes(v.k);
   const lg = x => Math.log1p(x || 0);
+  // the year a video is ABOUT: a year in the title ("Macworld 2007", "(1984)") beats the upload year
+  const ERA_RX = /\b(19[3-9]\d|20[0-2]\d)\b/;
+  const era = v => { const m = v.t.match(ERA_RX); return m ? +m[1] : +(v.u || "").slice(0, 4) || +yr(v); };
+  const TM_TOPICS = new Set(["Keynotes & Launches", "Computing History & Retro", "Tech Companies & Business", "Tech Humor & Classics", "Startups & Founders"]);
   const FEEDS = [
+    { k: "timemachine", n: "Tech Time Machine", b: "Keynotes, company history, old interviews and classic clips from 2012 and earlier. Deep cuts first, the famous ones you've seen sink.",
+      f: v => TM_TOPICS.has(v.k) && era(v) <= 2012, sc: (v, r) => lg(v.s) - 0.25 * lg(v.w ?? 200000) + r * 1.2 },
     { k: "random", n: "Random Rabbit Holes", b: "Anything HN loved, shuffled. Reshuffles every hour.", f: () => true, sc: (v, r) => lg(v.s) * 0.3 + r * 4 },
     { k: "technical", n: "Deep Technical", b: "Programming, systems, security, hardware and AI. 20 minutes and up.",
       f: v => inT("Programming", "Systems & Infrastructure", "Security & Hacking", "Hardware & Electronics", "AI & Machine Learning")(v) && v.d >= 1200, sc: (v, r) => lg(v.s) + r },
@@ -352,6 +359,11 @@
   }
 
   main.addEventListener("click", e => {
+    const sb = e.target.closest(".seenbtn");
+    if (sb) {
+      const vc = sb.closest(".vc"); marked.add(vc.dataset.id); store.set("ft-marked", [...marked]);
+      vc.classList.add("gone"); setTimeout(() => vc.remove(), 180); return;
+    }
     const c = e.target.closest(".vc,.rv");
     if (c && !e.target.closest("a")) location.hash = `#/watch/${c.dataset.id}`;
   });
