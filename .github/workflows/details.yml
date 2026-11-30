@@ -11,7 +11,7 @@ jobs:
       - name: Fetch watch-page details
         run: |
           mkdir -p pipeline/data
-          python -c "import json;d=json.load(open('web/data/videos.json'));json.dump({v['id']:v['k'] for v in d['videos']},open('pipeline/data/labels.json','w'))"
-          DETAILS_WORKERS=4 python pipeline/details.py
+          python -c "import json;d=json.load(open('web/data/videos.json'));json.dump({v['id']:v['k'] for v in d['videos'] if not v.get('d')},open('pipeline/data/labels.json','w'))"
+          DETAILS_WORKERS=2 python pipeline/details.py
       - uses: actions/upload-artifact@v4
         with: { name: details, path: pipeline/data/details.json }
