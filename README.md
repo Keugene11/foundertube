@@ -8,7 +8,7 @@ YouTube without the algorithm, for startups and big tech. Every video was recomm
 2. `videos.py` groups mentions per video and scores them (distinct recommenders + log story upvotes). Candidates = 2+ distinct people or a story with 10+ points.
 3. `meta.py` gets title/channel from YouTube oEmbed (no API key), dropping dead videos.
 4. `classify.py` keyword-prefilters, then Claude Sonnet (`claude -p`) keeps startup/big-tech videos and assigns one of 16 topics.
-5. `details.py` reads duration, views, upload date and description from the public watch page.
+5. `details.py` gets duration, views, upload date and description: YouTube Data API v3 when `YOUTUBE_API_KEY` is set (50 ids/call), else the keyless InnerTube player API (gets bot-walled after ~1k calls per IP).
 6. `build.py` writes `web/data/videos.json` (index) and `web/data/hn/*.json` (HN mentions, sharded).
 
 ## Site (`web/`)
