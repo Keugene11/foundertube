@@ -13,6 +13,11 @@
   let history = store.get("ft-history", []);   // [{id, at}]
   let saved = new Set(store.get("ft-saved", []));
   let hidden = new Set(store.get("ft-hidden", []));
+  // YouTube watch history imported from Google Takeout: ids packed as one string (11 chars each)
+  const unpack = s => new Set((s || "").match(/.{11}/g) || []);
+  let ytSeen = unpack(store.get("ft-yt", ""));
+  let showYt = store.get("ft-yt-show", false);
+  const ok = v => !hidden.has(v.id) && (showYt || !ytSeen.has(v.id));
   const seen = () => new Set(history.map(h => h.id));
 
   // ---------- helpers ----------
@@ -64,7 +69,7 @@
     const s = seen(), { tw, cw } = affinity();
     const tsum = Object.values(tw).reduce((a, b) => a + b, 0) || 1;
     const seed = Math.floor(Date.now() / 3.6e6); // reshuffles hourly
-    return DB.videos.filter(v => !s.has(v.id) && !hidden.has(v.id)).map(v => {
+    return DB.videos.filter(v => !s.has(v.id) && ok(v)).map(v => {
       const t = (tw[v.k] || 0) / tsum, c = Math.min(cw[v.c] || 0, 3);
       const jitter = ((crc32(v.id + seed) % 1000) / 1000) * 0.9;
       return [Math.log1p(v.s) * (0.6 + 2.2 * t + 0.35 * c) + jitter, v];
@@ -84,7 +89,7 @@
     const watched = seen().has(v.id);
     return `<div class="vc" tabindex="-1" data-id="${v.id}" data-i="${i}">
       <div class="thumb"><img loading="lazy" src="${thumb(v.id)}" onerror="this.onerror=null;this.src='https://i.ytimg.com/vi/${v.id}/hqdefault.jpg'" alt="">
-        ${v.d ? `<span class="dur">${fmtDur(v.d)}</span>` : ""}${watched ? '<span class="seen"></span>' : ""}</div>
+        ${v.d ? `<span class="dur">${fmtDur(v.d)}</span>` : ""}${watched || ytSeen.has(v.id) ? '<span class="seen"></span>' : ""}</div>
       <div class="meta">${avatar(v.c)}<div>
         <h3 class="t" title="${esc(v.t)}">${esc(v.t)}</h3>
         <div class="ch">${esc(v.c)}</div>
@@ -128,12 +133,12 @@
 
   function viewHome(params) {
     const key = params.get("sort") || "top";
-    const list = sorted(DB.videos.filter(v => !hidden.has(v.id)), key);
+    const list = sorted(DB.videos.filter(ok), key);
     renderGrid({ title: "Home", sub: `${DB.videos.length.toLocaleString()} videos Hacker News recommended`, list, sort: { key, base: "#/" } });
   }
   function viewTopic(t, params) {
     const key = params.get("sort") || "top";
-    const list = sorted(DB.videos.filter(v => v.k === t && !hidden.has(v.id)), key);
+    const list = sorted(DB.videos.filter(v => v.k === t && ok(v)), key);
     renderGrid({ title: t, sub: `${list.length.toLocaleString()} videos`, list, activeTopic: t, sort: { key, base: `#/t/${encodeURIComponent(t)}` } });
   }
   function viewForYou() {
@@ -167,6 +172,35 @@
       return [sc + Math.log1p(v.s) * 0.5, v];
     }).filter(Boolean).sort((a, b) => b[0] - a[0]).map(x => x[1]);
     renderGrid({ title: `Results for “${q}”`, sub: `${list.length} videos`, list, chips: false, emptyMsg: "No matches. Try a company or founder name." });
+  }
+  function viewImport() {
+    gridState = null;
+    const inIdx = DB.videos.filter(v => ytSeen.has(v.id)).length;
+    main.innerHTML = `<div class="about">
+      <h2>Hide what you've already watched on YouTube</h2>
+      <p>YouTube doesn't let other sites read your watch history, so this uses your Google Takeout export. The file is read <b>in this browser only</b>. Nothing is uploaded, and only the video IDs are kept.</p>
+      <ol>
+        <li>Open <a href="https://takeout.google.com/settings/takeout/custom/youtube" target="_blank" rel="noopener">Google Takeout for YouTube</a>.</li>
+        <li>Click <b>All YouTube data included</b>, deselect everything, then tick only <b>history</b>.</li>
+        <li>Optional: under <b>Multiple formats</b>, set history to JSON (HTML works too).</li>
+        <li>Create the export, download the zip, and unzip it. The file is <code>Takeout/YouTube and YouTube Music/history/watch-history.json</code> (or <code>.html</code>).</li>
+        <li>Pick that file below.</li>
+      </ol>
+      <p><label class="btn file"><input type="file" id="ytFile" accept=".json,.html,.htm" multiple hidden>Choose watch-history file</label></p>
+      <p id="ytStatus" class="sub">${ytSeen.size ? `${ytSeen.size.toLocaleString()} watched videos imported. <b>${inIdx.toLocaleString()}</b> of them are on FounderTube and ${showYt ? "are currently shown (with a watched bar)" : "are hidden from Home, topics, For You and Up next"}.` : "No history imported yet."}</p>
+      ${ytSeen.size ? `<p><button class="btn" id="ytToggle">${showYt ? "Hide them again" : "Show them anyway"}</button> <button class="btn" id="ytClear">Forget imported history</button></p>` : ""}
+    </div>`;
+    $("#ytFile").onchange = async e => {
+      const ids = new Set(ytSeen);
+      for (const f of e.target.files) {
+        const txt = await f.text();
+        for (const m of txt.matchAll(/watch\?v(?:=|\\u003d)([A-Za-z0-9_-]{11})/g)) ids.add(m[1]);
+      }
+      ytSeen = ids; store.set("ft-yt", [...ids].join(""));
+      viewImport(); renderSide("#/import");
+    };
+    const t = $("#ytToggle"); if (t) t.onclick = () => { showYt = !showYt; store.set("ft-yt-show", showYt); viewImport(); };
+    const c = $("#ytClear"); if (c) c.onclick = () => { ytSeen = new Set(); store.set("ft-yt", ""); viewImport(); renderSide("#/import"); };
   }
   function viewAbout() {
     gridState = null;
@@ -227,7 +261,7 @@
   }
   function related(v) {
     const s = seen();
-    return DB.videos.filter(x => x.id !== v.id && !hidden.has(x.id)).map(x => {
+    return DB.videos.filter(x => x.id !== v.id && ok(x)).map(x => {
       let sc = Math.log1p(x.s);
       if (x.c === v.c) sc += 2.5;
       if (x.k === v.k) sc += 2;
@@ -243,6 +277,7 @@
     side.innerHTML = link("#/", "home", "Home") + link("#/foryou", "you", "For You") +
       link("#/?sort=recent", "fire", "Recently shared") + link("#/?sort=long", "clock", "Deep dives") +
       "<hr>" + link("#/history", "hist", "History") + link("#/saved", "save", "Watch later", saved.size || "") +
+      link("#/import", "yt", ytSeen.size ? "YouTube history" : "Hide YouTube-watched", ytSeen.size ? DB.videos.filter(v => ytSeen.has(v.id)).length : "") +
       `<hr><h4>Topics</h4>` + DB.topics.map(([t, n]) => link(`#/t/${encodeURIComponent(t)}`, "dot", t, n)).join("") +
       "<hr>" + link("#/about", "info", "About") +
       `<div class="foot">Every video was recommended by people on Hacker News. Inspired by <a href="https://karpathy.bearblog.dev/hacker-tube/" target="_blank" rel="noopener">HackerTube</a>.</div>`;
@@ -264,6 +299,7 @@
     else if (seg[0] === "history") viewHistory();
     else if (seg[0] === "saved") viewSaved();
     else if (seg[0] === "about") viewAbout();
+    else if (seg[0] === "import") viewImport();
     else if (seg[0] === "search") viewSearch(params.get("q") || "");
     else viewHome(params);
     const t = seg[0] === "watch" ? byId.get(seg[1])?.t : seg[1] || ({ foryou: "For You", history: "History", saved: "Watch later", about: "About", search: params.get("q") }[seg[0]]);

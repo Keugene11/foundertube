@@ -141,3 +141,8 @@ main{flex:1;min-width:0;padding:0 24px 48px}
   .search button{width:48px}
   .rv .thumb{width:140px}
 }
+
+.btn.file{cursor:pointer;display:inline-flex}
+.about ol{padding-left:22px}
+.about .sub{color:var(--mut)}
+.about a{text-decoration:underline;color:#3ea6ff}
