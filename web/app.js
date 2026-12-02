@@ -159,63 +159,31 @@
     const list = sorted(DB.videos.filter(v => v.k === t && ok(v)), key);
     renderGrid({ title: t, sub: `${list.length.toLocaleString()} videos`, list, activeTopic: t, sort: { key, base: `#/t/${encodeURIComponent(t)}` } });
   }
-  // ---------- feeds: 10 different recipes over the same index ----------
-  const INTERVIEW_RX = /\b(interview|interviews|podcast|conversation|in conversation|fireside|q ?& ?a|ama|chats? with|talks? with|sits down|episode|ep\.? ?\d+|#\d+)\b/i;
-  const DOC_RX = /\b(documentary|full documentary|the story of|history of|inside the|rise and fall|untold|origins?|the making of|how .{0,40}(was built|were built|is made|are made|works))\b/i;
-  const TALK_RX = /\b(talk|keynote|lecture|conference|conf|summit|tedx?|goto|strange loop|cppcon|pycon|jsconf|def ?con|ccc|\dc3|meetup|seminar|colloquium|symposium|workshop)\b/i;
-  const inT = (...ts) => v => ts.includes(v.k);
+  // ---------- feeds: 10 recommended feeds, built offline by pipeline/feeds.py (semantic match + metadata filters) ----------
   const lg = x => Math.log1p(x || 0);
   // the year a video is ABOUT: a year in the title ("Macworld 2007", "(1984)") beats the upload year
   const ERA_RX = /\b(19[3-9]\d|20[0-2]\d)\b/;
   const era = v => { if (v.y) return v.y; const m = v.t.match(ERA_RX); return m ? +m[1] : +(v.u || "").slice(0, 4) || +yr(v); };
-  const TM_TOPICS = new Set(["Keynotes & Launches", "Computing History & Retro", "Tech Companies & Business", "Tech Humor & Classics", "Startups & Founders"]);
-  const CANDID_RX = /day in the life|behind the scenes|office tour|\btour\b|rare|footage|\bearly\b|\byoung\b|unseen|first interview|at home|documentary|vlog|candid|inside/i;
-  // founder feeds: same founder universe, ten different angles. Fun score: popular + HN-loved, short beats long,
-  // a nudge toward the old stuff.
-  const fun = (v, r) => 0.6 * lg(v.s) + 0.25 * lg(v.w) - (v.d > 3600 ? 1 : 0) + (era(v) <= 2012 ? 0.3 : 0) + r * 1.5;
-  const isF = v => v.g || v.k === "Startups & Founders" || v.k === "Keynotes & Launches";
-  const TALKY_RX = /\b(podcast|episode|#\d+|panel|fireside)\b/i;
-  const YOUNG_RX = /\b(young|early|first|college|dorm|teen|\d\d-year-old|before (he|she|they) (was|were) famous|rare)\b/i;
-  const FUNNY_RX = /\b(funny|hilarious|laugh\w*|impersonat\w*|parody|snl|roast|awkward|weird|cringe|prank|joke|meme|epic|insane|crazy|dance|danc\w*|sweat\w*|chair|rap|mock\w*|fail\w*)\b/i;
-  const YC_RX = /startup school|y ?combinator|\byc\b|how to start a startup|demo day|paul graham|\bpg\b/i;
-  const KEY_RX = /\b(keynote|unveil\w*|introduc\w*|launch\w*|macworld|wwdc|f8|i\/o|reveal\w*|first demo|announce\w*)\b/i;
-  const DRAMA_RX = /\b(feud|fired|ousted|lawsuit|sued|trial|testif\w*|hearing|congress|senate|deposition|fight|beef|vs\.?|versus|scandal|fraud|drama|resign\w*|kicked out|betray\w*|rivalry|war|arrest\w*|downfall|collapse)\b/i;
-  const BTS_RX = /day in the life|behind the scenes|\btour\b|inside|office|headquarters|\bhq\b|at home|routine|vlog|footage|unseen|walkthrough|factory/i;
-  const DOC_F_RX = /documentary|the story of|rise of|rise and fall|origin|how .{0,30}(started|built|began)|history of|untold|biography|the man (who|behind)/i;
-  const TV_RX = /\b(tv|news|show|60 minutes|charlie rose|oprah|letterman|cbs|nbc|abc|cnbc|bbc|pbs|interview|appearance|commercial|ad|computer chronicles)\b/i;
-  const PITCH_RX = /\b(pitch\w*|demo day|first demo|demos?|disrupt|shark tank|launch hn|prototype|beta|first look|unboxing)\b/i;
-  const AI_RX = /\b(altman|amodei|dario|jensen|huang|sutskever|brockman|hassabis|suleyman|karpathy|mensch|srinivas|murati|alexandr wang|scott wu|truell|openai|anthropic|nvidia|deepmind|perplexity|cursor|cognition|xai|grok|chatgpt|claude)\b/i;
-  const FEEDS = [
-    { k: "young", n: "Young Founders", b: "Founders before they were legends: early TV, college talks, first interviews, 2008 and earlier.",
-      f: v => isF(v) && (era(v) <= 2008 || YOUNG_RX.test(v.t)), sc: fun },
-    { k: "funny", n: "Founders Being Funny", b: "Ballmer's Developers, Jobs roasting a heckler, impressions, parodies and awkward moments.",
-      f: v => isF(v) && (v.k === "Tech Humor & Classics" || FUNNY_RX.test(v.t)), sc: fun },
-    { k: "yc", n: "Startup School & YC Classics", b: "Zuckerberg, PG, Thiel, DHH and co at Startup School and YC, best first.",
-      f: v => YC_RX.test(v.t + " " + v.c) && (v.d || 0) < 4000, sc: (v, r) => lg(v.s) + 0.15 * lg(v.w) + (era(v) <= 2013 ? 0.4 : 0) + r },
-    { k: "keynotes", n: "Legendary Keynotes & Launches", b: "The iPhone reveal, Macworld, F8, Google I/O and every launch moment worth rewatching.",
-      f: v => isF(v) && (v.k === "Keynotes & Launches" || KEY_RX.test(v.t)), sc: fun },
-    { k: "drama", n: "Founder Drama & Feuds", b: "Ousters, lawsuits, hearings, rivalries and meltdowns.", f: v => isF(v) && DRAMA_RX.test(v.t), sc: fun },
-    { k: "bts", n: "Behind the Scenes & Office Tours", b: "Day in the life, factory and office tours, rare footage from inside the companies.",
-      f: v => isF(v) && BTS_RX.test(v.t) && !TALKY_RX.test(v.t), sc: fun },
-    { k: "origins", n: "Origin Stories", b: "How the companies actually started: documentaries, rise-and-fall stories, biographies.",
-      f: v => isF(v) && DOC_F_RX.test(v.t), sc: fun },
-    { k: "vintage", n: "Vintage TV Founders", b: "Founders on TV and in the news, 2010 and earlier: Bezos in 1997, Jobs in 1981, Gates explaining the internet.",
-      f: v => isF(v) && era(v) <= 2010 && TV_RX.test(v.t + " " + v.c), sc: fun },
-    { k: "pitches", n: "Pitches, Demos & First Launches", b: "The first demos, pitch decks, Demo Days and early product launches.",
-      f: v => PITCH_RX.test(v.t) && (isF(v) || v.k === "Tech Companies & Business") && (v.d || 0) < 2400, sc: fun },
-    { k: "ai", n: "AI Era Founders", b: "Altman, Dario, Jensen, Karpathy and the new wave, 2020 and later. Under an hour, no podcasts.",
-      f: v => AI_RX.test(v.t) && era(v) >= 2020 && (v.d || 0) < 3600 && !TALKY_RX.test(v.t), sc: (v, r) => 0.6 * lg(v.s) + 0.25 * lg(v.w) + r * 1.5 },
-    { k: "timemachine", n: "Tech Time Machine", b: "Everything pre-2012 tech history, not just founders. Deep cuts first.",
-      f: v => TM_TOPICS.has(v.k) && era(v) <= 2012, sc: (v, r) => lg(v.s) - 0.25 * lg(v.w ?? 200000) + r * 1.2 },
-  ];
+  // who a video is about (title match against ~110 founders), so feeds don't loop the same few people
+  const PERSON = {"elon musk": "Elon Musk", "musk": "Elon Musk", "jeff bezos": "Jeff Bezos", "bezos": "Jeff Bezos", "mark zuckerberg": "Mark Zuckerberg", "zuckerberg": "Mark Zuckerberg", "bill gates": "Bill Gates", "paul allen": "Paul Allen", "steve jobs": "Steve Jobs", "steve wozniak": "Steve Wozniak", "wozniak": "Steve Wozniak", "larry page": "Larry Page", "sergey brin": "Sergey Brin", "jensen huang": "Jensen Huang", "huang": "Jensen Huang", "sam altman": "Sam Altman", "altman": "Sam Altman", "greg brockman": "Greg Brockman", "brockman": "Greg Brockman", "ilya sutskever": "Ilya Sutskever", "dario amodei": "Dario Amodei", "daniela amodei": "Daniela Amodei", "brian chesky": "Brian Chesky", "chesky": "Brian Chesky", "joe gebbia": "Joe Gebbia", "gebbia": "Joe Gebbia", "nathan blecharczyk": "Nathan Blecharczyk", "blecharczyk": "Nathan Blecharczyk", "travis kalanick": "Travis Kalanick", "kalanick": "Travis Kalanick", "garrett camp": "Garrett Camp", "patrick collison": "Patrick Collison", "john collison": "John Collison", "jack dorsey": "Jack Dorsey", "dorsey": "Jack Dorsey", "evan williams": "Evan Williams", "biz stone": "Biz Stone", "reid hoffman": "Reid Hoffman", "peter thiel": "Peter Thiel", "max levchin": "Max Levchin", "levchin": "Max Levchin", "drew houston": "Drew Houston", "arash ferdowsi": "Arash Ferdowsi", "ferdowsi": "Arash Ferdowsi", "stewart butterfield": "Stewart Butterfield", "butterfield": "Stewart Butterfield", "daniel ek": "Daniel Ek", "martin lorentzon": "Martin Lorentzon", "lorentzon": "Martin Lorentzon", "evan spiegel": "Evan Spiegel", "spiegel": "Evan Spiegel", "bobby murphy": "Bobby Murphy", "kevin systrom": "Kevin Systrom", "systrom": "Kevin Systrom", "mike krieger": "Mike Krieger", "krieger": "Mike Krieger", "jan koum": "Jan Koum", "brian acton": "Brian Acton", "tony xu": "Tony Xu", "apoorva mehta": "Apoorva Mehta", "vlad tenev": "Vlad Tenev", "tenev": "Vlad Tenev", "baiju bhatt": "Baiju Bhatt", "brian armstrong": "Brian Armstrong", "armstrong": "Brian Armstrong", "fred ehrsam": "Fred Ehrsam", "ehrsam": "Fred Ehrsam", "vitalik buterin": "Vitalik Buterin", "buterin": "Vitalik Buterin", "changpeng zhao": "Changpeng Zhao", "tobi lutke": "Tobi Lutke", "lutke": "Tobi Lutke", "marc benioff": "Marc Benioff", "benioff": "Marc Benioff", "larry ellison": "Larry Ellison", "ellison": "Larry Ellison", "michael dell": "Michael Dell", "reed hastings": "Reed Hastings", "marc randolph": "Marc Randolph", "randolph": "Marc Randolph", "jack ma": "Jack Ma", "pony ma": "Pony Ma", "zhang yiming": "Zhang Yiming", "yiming": "Zhang Yiming", "ren zhengfei": "Ren Zhengfei", "zhengfei": "Ren Zhengfei", "masayoshi son": "Masayoshi Son", "eric yuan": "Eric Yuan", "yuan": "Eric Yuan", "melanie perkins": "Melanie Perkins", "cliff obrecht": "Cliff Obrecht", "obrecht": "Cliff Obrecht", "whitney wolfe herd": "Whitney Wolfe Herd", "herd": "Whitney Wolfe Herd", "sara blakely": "Sara Blakely", "blakely": "Sara Blakely", "dylan field": "Dylan Field", "evan wallace": "Evan Wallace", "ivan zhao": "Ivan Zhao", "alexandr wang": "Alexandr Wang", "lucy guo": "Lucy Guo", "michael truell": "Michael Truell", "aman sanger": "Aman Sanger", "amjad masad": "Amjad Masad", "guillermo rauch": "Guillermo Rauch", "arthur mensch": "Arthur Mensch", "aravind srinivas": "Aravind Srinivas", "srinivas": "Aravind Srinivas", "mustafa suleyman": "Mustafa Suleyman", "suleyman": "Mustafa Suleyman", "demis hassabis": "Demis Hassabis", "hassabis": "Demis Hassabis", "palmer luckey": "Palmer Luckey", "alex karp": "Alex Karp", "joe lonsdale": "Joe Lonsdale", "ben silbermann": "Ben Silbermann", "silbermann": "Ben Silbermann", "evan sharp": "Evan Sharp", "steve huffman": "Steve Huffman", "alexis ohanian": "Alexis Ohanian", "ohanian": "Alexis Ohanian", "chad hurley": "Chad Hurley", "steve chen": "Steve Chen", "jawed karim": "Jawed Karim", "niklas zennstrom": "Niklas Zennstrom", "zennstrom": "Niklas Zennstrom", "janus friis": "Janus Friis", "pierre omidyar": "Pierre Omidyar", "omidyar": "Pierre Omidyar", "jerry yang": "Jerry Yang", "david filo": "David Filo", "filo": "David Filo", "jessica livingston": "Jessica Livingston", "livingston": "Jessica Livingston", "paul graham": "Paul Graham", "rahul vohra": "Rahul Vohra", "vohra": "Rahul Vohra", "logan green": "Logan Green", "john zimmer": "John Zimmer", "ryan petersen": "Ryan Petersen", "emmett shear": "Emmett Shear", "justin kan": "Justin Kan", "mira murati": "Mira Murati", "murati": "Mira Murati", "roy lee": "Roy Lee", "ben horowitz": "Ben Horowitz", "horowitz": "Ben Horowitz", "martin shkreli": "Martin Shkreli", "shkreli": "Martin Shkreli", "scott wu": "Scott Wu", "marc andreessen": "Marc Andreessen", "andreessen": "Marc Andreessen", "steve ballmer": "Steve Ballmer", "ballmer": "Steve Ballmer", "zuck": "Mark Zuckerberg", "woz": "Steve Wozniak", "elon": "Elon Musk", "jobs'": "Steve Jobs", "pg": "Paul Graham", "jensen": "Jensen Huang", "dario": "Dario Amodei"};
+  const PERSON_RX = new RegExp("\\b(" + Object.keys(PERSON).sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")\\b", "i");
+  const personOf = v => { const m = v.t.match(PERSON_RX); return m ? PERSON[m[1].toLowerCase()] : null; };
+  // each repeat of the same person sinks ~15 spots, each repeat of the same channel ~8
+  function diversify(list) {
+    const pc = {}, cc = {};
+    return list.map((v, i) => {
+      const p = personOf(v);
+      const k = i + (p ? 15 * ((pc[p] = (pc[p] || 0) + 1) - 1) : 0) + 8 * ((cc[v.c] = (cc[v.c] || 0) + 1) - 1);
+      return [k, v];
+    }).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+  }
+  let FEEDS = [];  // [{k, n, b, ids: ranked video ids}]
   // ranked list for a feed: recipe score + hourly jitter, skip watched/hidden, then spread out channels
   function feedList(fd) {
     const s = seen(), seed = Math.floor(Date.now() / 3.6e6);
-    const ranked = DB.videos.filter(v => ok(v) && !s.has(v.id) && fd.f(v))
-      .map(v => [fd.sc(v, (crc32(v.id + fd.k + seed) % 1000) / 1000), v]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
-    const per = {}, head = [], tail = [];
-    for (const v of ranked) ((per[v.c] = (per[v.c] || 0) + 1) <= 2 || head.length >= 48 ? head : tail).push(v);
-    return head.concat(tail);
+    const ranked = fd.ids.map((id, i) => [i + 25 * ((crc32(id + fd.k + seed) % 1000) / 1000), byId.get(id)])
+      .filter(([, v]) => v && ok(v) && !s.has(v.id)).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+    return diversify(ranked);
   }
   function viewFeed(k) {
     const fd = FEEDS.find(f => f.k === k);
@@ -245,9 +213,7 @@
       out.push([top * 3 - negMax * 1.2 + eraB + 0.12 * lg(v.s) + 0.04 * lg(v.w) + ((crc32(v.id + seed) % 1000) / 1000) * 0.12, v]);
     });
     out.sort((a, b) => b[0] - a[0]);
-    const per = {}, head = [], tail = [];
-    for (const [, v] of out) ((per[v.c] = (per[v.c] || 0) + 1) <= 2 || head.length >= 60 ? head : tail).push(v);
-    return head.concat(tail);
+    return diversify(out.map(x => x[1]));
   }
   async function viewForYou() {
     gridState = null;
@@ -295,6 +261,8 @@
   function viewImport(params) {
     gridState = null;
     // handoff from a youtube.com tab: #/import?yt=<11-char ids packed> (hash only, never sent to a server)
+    const lk = params && params.get("likes");
+    if (lk) { (lk.match(/[A-Za-z0-9_-]{11}/g) || []).forEach(id => liked.add(id)); store.set("ft-liked", [...liked]); window.history.replaceState(null, "", "#/foryou"); return route(); }
     const inc = params && params.get("yt");
     if (inc) {
       const ids = new Set([...ytSeen, ...unpack(inc.replace(/[^A-Za-z0-9_-]/g, ""))]);
@@ -337,7 +305,7 @@
       <p>How it was built: every HN story and comment since 2006 (from the open <code>open-index/hacker-news</code> archive) was scanned for YouTube links. Videos that at least two different people pointed to, or that hit the front page, were kept. Then Claude read each one, kept anything genuinely worth watching (dropping music videos, memes, ads and outrage segments) and tagged it with one of ${DB.topics.length} topics.</p>
       <p>Ranking is by how many distinct HN users recommended a video, plus the upvotes on stories that linked it. Thumbnails are the frame from the middle of the video, not the uploaded clickbait thumbnail. "For You" learns from what you open, entirely in your browser. No account, no tracking.</p>
       <p>Each video page shows the HN comments that recommended it, with links back to the threads.</p>
-      <p>Two feeds also pull from outside HN: <b>Tech Time Machine</b> mixes in vintage archives (Computer History Museum, AT&amp;T Archives, AppleKeynotes, Charlie Rose's tech interviews, CuriousMarc, Apple Explained), and <b>Founders Up Close</b> searches YouTube for candid footage of famous founders. Claude screens those too, dropping AI-narrated compilations and clickbait, and estimates the year each one was filmed.</p>
+      <p><b>Feeds</b>: ten recommended feeds (Mind-Blowing, Documentaries, Under-the-Radar Founders, New Wave Founders, Old Footage, Hidden Gems, Failures &amp; Post-Mortems, How It Actually Works, Business Breakdowns, Legendary Talks). Each one is a plain-English description of the kind of video it wants, matched against every video with bge embeddings, plus hard filters on era, views, length and how many HN people recommended it.</p>
       <p>Data: <a href="data/videos.json">videos.json</a> (the whole index, take it and build your own).</p>
     </div>`;
   }
@@ -413,7 +381,7 @@
     const link = (href, icon, label, n = "") => `<a href="${href}" class="${path === href ? "on" : ""}">${ic(icon)}<span>${esc(label)}</span>${n !== "" ? `<span class="n">${n}</span>` : ""}</a>`;
     side.innerHTML = link("#/", "home", "Home") + link("#/foryou", "you", "For You", liked.size ? `♥${liked.size}` : "") +
       link("#/?sort=recent", "fire", "Recently shared") + link("#/?sort=long", "clock", "Deep dives") +
-      `<hr><h4>Founder feeds</h4>` + FEEDS.map((f, i) => link(`#/feed/${f.k}`, "shuffle", `${i + 1}. ${f.n}`)).join("") +
+      `<hr><h4>Feeds</h4>` + FEEDS.map((f, i) => link(`#/feed/${f.k}`, "shuffle", `${i + 1}. ${f.n}`)).join("") +
       "<hr>" + link("#/history", "hist", "History") + link("#/saved", "save", "Watch later", saved.size || "") + link("#/liked", "you", "Liked", liked.size || "") +
       link("#/import", "yt", ytSeen.size ? "YouTube history" : "Hide YouTube-watched", ytSeen.size ? DB.videos.filter(v => ytSeen.has(v.id)).length : "") +
       `<hr><h4>Topics</h4>` + DB.topics.map(([t, n]) => link(`#/t/${encodeURIComponent(t)}`, "dot", t, n)).join("") +
@@ -495,11 +463,11 @@
     else if (e.key === "g") gPending = true;
   });
 
-  fetch("data/videos.json").then(r => r.json()).then(d => {
-    DB = d; SHARDS = d.shards || 64;
+  Promise.all([fetch("data/videos.json").then(r => r.json()), fetch("data/feeds.json").then(r => r.json()).catch(() => ({ feeds: [] }))]).then(([d, fj]) => {
+    DB = d; SHARDS = d.shards || 64; FEEDS = fj.feeds;
     d.videos.forEach(v => byId.set(v.id, v));
     window.addEventListener("hashchange", route);
     route();
     setTimeout(loadEmb, 300);
-  }).catch(() => { main.innerHTML = '<div class="empty">Could not load the video index.</div>'; });
+  }).catch(e => { console.error(e); main.innerHTML = '<div class="empty">Could not load the video index.</div>'; });
 })();
