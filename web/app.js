@@ -119,7 +119,7 @@
   function renderGrid({ title, sub = "", list, chips = true, activeTopic = null, sort = null, emptyMsg = "Nothing here yet.", pre = "" }) {
     gridState = { list, shown: 0 };
     const chipHtml = chips ? `<div class="chips">
-      <a class="chip ${!activeTopic ? "on" : ""}" href="#/">All</a>
+      <a class="chip ${activeTopic === "home" ? "on" : ""}" href="#/">Home</a><a class="chip ${!activeTopic ? "on" : ""}" href="#/all">All videos</a>
       ${DB.topics.map(([t]) => `<a class="chip ${activeTopic === t ? "on" : ""}" href="#/t/${encodeURIComponent(t)}">${esc(t)}</a>`).join("")}
     </div>` : "";
     const sortHtml = sort ? `<div class="sort">${Object.entries(SORTS).map(([k, s]) =>
@@ -149,10 +149,32 @@
     return (s.filter ? list.filter(s.filter) : list.slice()).sort(s.f);
   }
 
-  function viewHome(params) {
+  // Home = a founder front page: pick of the day, founder faces, then shelves from the founder feeds.
+  // The old "everything, sorted" grid lives at #/all.
+  function viewAll(params) {
     const key = params.get("sort") || "top";
     const list = sorted(DB.videos.filter(v => !v.x && ok(v)), key);
-    renderGrid({ title: "Home", sub: `${list.length.toLocaleString()} videos Hacker News recommended`, list, sort: { key, base: "#/" } });
+    renderGrid({ title: "All videos", sub: `${list.length.toLocaleString()} videos Hacker News recommended`, list, sort: { key, base: "#/all" } });
+  }
+  // Home = AI + founders, one grid, reshuffled once a day (same order all day, new order tomorrow).
+  const FOUNDER_TOPIC = "Startups & Founders";
+  const AI_RX = /\b(AI|A\.I\.|AGI|GPT[-\d]*|ChatGPT|LLMs?|OpenAI|Anthropic|Claude|DeepMind|neural net\w*|machine learning|deep learning|Karpathy|transformers?|Sutskever|Hinton|LeCun|Altman|Amodei|Hassabis|artificial intelligence|reinforcement learning|AlphaGo|AlphaFold|diffusion|Nvidia|Jensen)\b/i;
+  function homeList() {
+    const s = seen(), day = Math.floor(Date.now() / 864e5);
+    const nw = new Set((FEEDS.find(f => f.k === "newwave") || { ids: [] }).ids);
+    const rank = list => list.map(v => [0.5 * lg(v.s) + 0.08 * lg(v.w) + 2.2 * (crc32(v.id + "home" + day) % 1000) / 1000, v])
+      .sort((x, y) => y[0] - x[0]).map(x => x[1]);
+    const pool = DB.videos.filter(v => !s.has(v.id) && ok(v));
+    const ai = rank(pool.filter(v => AI_RX.test(v.t) || nw.has(v.id)));
+    const aiSet = new Set(ai);
+    const fo = rank(pool.filter(v => v.k === FOUNDER_TOPIC && !aiSet.has(v)));
+    const out = [];
+    for (let i = 0; i < Math.max(ai.length, fo.length); i++) { if (fo[i]) out.push(fo[i]); if (ai[i]) out.push(ai[i]); }
+    return diversify(out);
+  }
+  function viewHome() {
+    const list = homeList();
+    renderGrid({ title: "Home", sub: `AI and founders, reshuffled daily · ${list.length.toLocaleString()} videos`, list, activeTopic: "home" });
   }
   function viewTopic(t, params) {
     const key = params.get("sort") || "top";
@@ -380,7 +402,7 @@
   function renderSide(path) {
     const link = (href, icon, label, n = "") => `<a href="${href}" class="${path === href ? "on" : ""}">${ic(icon)}<span>${esc(label)}</span>${n !== "" ? `<span class="n">${n}</span>` : ""}</a>`;
     side.innerHTML = link("#/", "home", "Home") + link("#/foryou", "you", "For You", liked.size ? `♥${liked.size}` : "") +
-      link("#/?sort=recent", "fire", "Recently shared") + link("#/?sort=long", "clock", "Deep dives") +
+      link("#/all", "dot", "All videos") + link("#/all?sort=recent", "fire", "Recently shared") + link("#/all?sort=long", "clock", "Deep dives") +
       `<hr><h4>Feeds</h4>` + FEEDS.map((f, i) => link(`#/feed/${f.k}`, "shuffle", `${i + 1}. ${f.n}`)).join("") +
       "<hr>" + link("#/history", "hist", "History") + link("#/saved", "save", "Watch later", saved.size || "") + link("#/liked", "you", "Liked", liked.size || "") +
       link("#/import", "yt", ytSeen.size ? "YouTube history" : "Hide YouTube-watched", ytSeen.size ? DB.videos.filter(v => ytSeen.has(v.id)).length : "") +
@@ -410,8 +432,9 @@
     else if (seg[0] === "about") viewAbout();
     else if (seg[0] === "import") viewImport(params);
     else if (seg[0] === "search") viewSearch(params.get("q") || "");
-    else viewHome(params);
-    const t = seg[0] === "watch" ? byId.get(seg[1])?.t : seg[0] === "feed" ? FEEDS.find(f => f.k === seg[1])?.n : seg[1] || ({ feeds: "Feeds", foryou: "For You", history: "History", saved: "Watch later", about: "About", search: params.get("q") }[seg[0]]);
+    else if (seg[0] === "all") viewAll(params);
+    else viewHome();
+    const t = seg[0] === "watch" ? byId.get(seg[1])?.t : seg[0] === "feed" ? FEEDS.find(f => f.k === seg[1])?.n : seg[1] || ({ all: "All videos", feeds: "Feeds", foryou: "For You", history: "History", saved: "Watch later", about: "About", search: params.get("q") }[seg[0]]);
     document.title = t ? `${t} · FounderTube` : "FounderTube";
     if (seg[0] !== "watch") window.scrollTo(0, 0);
   }

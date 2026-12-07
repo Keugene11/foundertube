@@ -165,3 +165,4 @@ main{flex:1;min-width:0;padding:0 24px 48px}
 .thumb .likebtn:active{transform:scale(.88)}
 @media (hover:none){.thumb .likebtn{opacity:.85}}
 #likeBtn.on{background:#e0245e;color:#fff}
+
