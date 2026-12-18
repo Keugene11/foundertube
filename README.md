@@ -1,6 +1,12 @@
 # FounderTube
 
-YouTube without the algorithm, for startups and big tech. Every video was recommended by real people on Hacker News. A riff on Karpathy's [HackerTube](https://karpathy.bearblog.dev/hacker-tube/), filtered to founders, startup advice, VC, big tech, AI companies and the business of tech.
+**YouTube clone focused on startup and founder content, heavily inspired by Andrej Karpathy's [HackerTube](https://karpathy.bearblog.dev/hacker-tube/).** YouTube without the algorithm: only videos that real people recommended on Hacker News.
+
+Live: https://foundertube-hazel.vercel.app
+
+- Scans Hugging Face's copy of Hacker News, which has over 257,000 comments with YouTube links, and scores each video by how many people talked about it
+- Offers 10 different feeds focusing on topics such as interviews, new founders, interesting stuff, etc., so you can find what you want
+- I thought HackerTube was too technical, so I wanted something that would recommend videos I like. I was also dissatisfied with YouTube's default AI recommendations
 
 ## Pipeline (`pipeline/`)
 
